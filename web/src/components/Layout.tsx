@@ -4,7 +4,7 @@ import { useApp } from '../lib/app';
 import { NAV, ROLE_LABEL, type NavItem } from '../lib/nav';
 import { Icon } from './ui';
 import { initials } from '../lib/format';
-import { GlobalSearch } from './GlobalSearch';
+import { TopActions, useNavCounts } from './TopBar';
 import { t } from '../lib/i18n';
 
 export function Layout() {
@@ -13,6 +13,7 @@ export function Layout() {
   const [open, setOpen] = useState(false); const [menu, setMenu] = useState(false);
   const [rail, setRail] = useState(() => { try { return localStorage.getItem('elm-rail') !== '0'; } catch { return true; } });
   const toggleRail = () => { const v = !rail; setRail(v); try { localStorage.setItem('elm-rail', v ? '1' : '0'); } catch {} };
+  const counts = useNavCounts();
   const [tip, setTip] = useState<{ t: string; x: number; y: number } | null>(null);
   useEffect(() => setTip(null), [loc.pathname, rail]);
   const showTip = (e: React.MouseEvent, t: string) => { if (rail) return; const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setTip({ t, x: r.right + 12, y: r.top + r.height / 2 }); };
@@ -25,7 +26,7 @@ export function Layout() {
       <div className="logo"><button className="railTog" onClick={toggleRail} aria-label={rail ? 'Collapse menu' : 'Expand menu'} aria-expanded={rail} onMouseEnter={e => showTip(e, 'Expand menu')} onMouseLeave={() => setTip(null)}><img src="/mark.png" alt="" /><span className="rlab"><b>Ahmed El Masry</b><small>{T('Clinic management system')}</small></span></button></div>
       <nav className="nav" aria-label="Main">
         {groups.filter(g => g.items.length).map(g => <div className="ngrp" key={g.sec}><div className="ngh"><span>{T(g.sec)}</span></div><div className="ngi">
-          {g.items.map(n => <NavLink key={n.id} to={n.path} end={n.path === '/'} className={({ isActive }) => isActive ? 'on' : ''} onClick={() => setOpen(false)} aria-label={T(n.label)} onMouseEnter={e => showTip(e, T(n.label))} onMouseLeave={() => setTip(null)}><Icon n={n.icon} /><span>{T(n.label)}</span></NavLink>)}
+          {g.items.map(n => <NavLink key={n.id} to={n.path} end={n.path === '/'} className={({ isActive }) => isActive ? 'on' : ''} onClick={() => setOpen(false)} aria-label={T(n.label)} onMouseEnter={e => showTip(e, T(n.label))} onMouseLeave={() => setTip(null)}><Icon n={n.icon} /><span>{T(n.label)}</span>{counts[n.id] > 0 && <span className="count">{counts[n.id]}</span>}</NavLink>)}
         </div></div>)}
       </nav>
       <div className="foot"><button className="rfb" aria-label={T('Sign out')} onMouseEnter={e => showTip(e, T('Sign out'))} onMouseLeave={() => setTip(null)} onClick={async () => { await signOut(); nav('/'); }}><Icon n="logout" /></button></div>
@@ -35,7 +36,7 @@ export function Layout() {
         <button className="iconbtn menuBtn" onClick={() => setOpen(!open)} aria-label="Menu"><Icon n="menu" /></button>
         <div className="title"><nav className="bc" aria-label="Breadcrumb"><span>{T(sec)}</span></nav><h1>{T(cur?.label || '')}</h1></div>
         <div className="grow" />
-        <GlobalSearch />
+        <TopActions />
         <button className="iconbtn" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} title={lang === 'ar' ? 'English' : 'عربي'} aria-label="Switch language"><Icon n="globe" /></button>
         <div style={{ position: 'relative' }}>
           <button className="uchip" onClick={() => setMenu(!menu)} aria-label="Account"><span className="av">{initials(me?.name || '')}</span><span className="hide-sm"><b>{me?.name}</b><small>{me ? ROLE_LABEL[me.role] : ''}</small></span></button>

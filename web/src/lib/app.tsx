@@ -3,12 +3,12 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { fetchRows, audit } from './db';
 import type { Doctor, Room, Specialty, Service, Staff, LabTest, Role } from './types';
-import { CLINICAL_ROLES, CLINICAL_WRITE, MONEY_ROLES, pagesFor } from './nav';
+import { permsFor } from './perms';
 
 export interface Ref { doctors: Doctor[]; rooms: Room[]; specs: Specialty[]; services: Service[]; staff: Staff[]; labTests: LabTest[]; meds: any[]; methods: { name: string; enabled: boolean }[]; materials: any[]; settings: Record<string, any> }
 interface Ctx {
   session: Session | null; me: Staff | null; ready: boolean; ref: Ref; reloadRef: () => Promise<void>;
-  can: (page: string) => boolean; money: boolean; clinical: boolean; clinicalWrite: boolean; role: Role | null;
+  can: (page: string) => boolean; cap: (k: string) => boolean; money: boolean; clinical: boolean; clinicalWrite: boolean; role: Role | null;
   doc: (id?: string | null) => Doctor; room: (id?: string | null) => Room | undefined; spec: (id?: string | null) => Specialty | undefined; staffName: (id?: string | null) => string;
   lang: string; setLang: (l: string) => void;
   log: (action: string, target: string) => void; toast: (msg: string, kind?: 'ok' | 'err') => void; signOut: () => Promise<void>;
@@ -48,11 +48,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const role = me?.role ?? null;
+  const P = role ? permsFor(role, ref.settings.role_perms) : null;
   const toast = (msg: string, kind: 'ok' | 'err' = 'ok') => { const id = Date.now() + Math.random(); setToasts(t => [...t, { id, msg, kind }]); setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4200); };
   const ctx: Ctx = {
     session, me, ready, ref, reloadRef, role, lang, setLang: (l: string) => { setLangS(l); try { localStorage.setItem('lang', l); } catch { /* ignore */ } },
-    can: p => !!role && pagesFor(role).some(n => n.id === p),
-    money: !!role && MONEY_ROLES.includes(role), clinical: !!role && CLINICAL_ROLES.includes(role), clinicalWrite: !!role && CLINICAL_WRITE.includes(role),
+    can: p => !!P && (!!P.pages[p] || p === 'action'), cap: k => !!P?.caps[k],
+    money: !!P?.caps['money.view'], clinical: !!P?.caps['medical.view'], clinicalWrite: !!P?.caps['medical.edit'],
     doc: id => ref.doctors.find(d => d.id === id) || ({ id: '', name: '—', specs: [], start_hour: 10, end_hour: 18, week: {}, active: true } as Doctor),
     room: id => ref.rooms.find(r => r.id === id), spec: id => ref.specs.find(s => s.id === id),
     staffName: id => ref.staff.find(s => s.id === id)?.name || 'Unassigned',

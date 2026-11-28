@@ -5,43 +5,101 @@ import { insert, insertMany, newId, update, useInvalidate, useRows } from '../li
 import { supabase } from '../lib/supabase';
 import { addDays, ago, fdate, fdateY, short, today } from '../lib/format';
 import { Avatar, Field, Icon, Kpis, Modal, Tabs } from '../components/ui';
+import { HBars, KpiCard } from '../components/dcharts';
 import { leadCls, SOURCES } from './Leads';
 import type { Lead } from '../lib/types';
 
 const mins = (t: string) => Math.round((Date.now() - Date.parse(t)) / 6e4);
+function useOps() { const { ref } = useApp(); return { firstCallMin: 15, maxAttempts: 6, staleDays: 14, mode: 'round', rules: [], hoursFrom: '10:00', hoursTo: '22:00', targets: { calls: 60, bookings: 8 }, ...(ref.settings.lead_ops || {}) } as any; }
+const LOP_OPEN = ['New', 'Contacted', 'No answer', 'Interested', 'Thinking'];
+type QK = 'unassigned' | 'late' | 'cbLate' | 'new' | 'callback';
+interface QItem { l: Lead; kind: QK; mins: number; due: string; note?: string }
+function useLopData() {
+  const ops = useOps();
+  const { data: leads = [] } = useRows<Lead>('leads', { filters: [['created_at', 'gte', addDays(today(), -120)]], order: [['created_at']] });
+  const { data: calls = [] } = useRows<any>('lead_calls', { select: 'lead_id,t,outcome', filters: [['t', 'gte', addDays(today(), -120)]] });
+  const { data: cbs = [] } = useRows<any>('lead_callbacks', { filters: [['done', 'eq', false], ['t', 'lte', today() + 'T23:59:59']] });
+  const firstCall = (l: Lead) => { const c = calls.filter((x: any) => x.lead_id === l.id).map((x: any) => x.t).sort()[0]; return c ? Math.max(0, (Date.parse(c) - Date.parse(l.created_at)) / 6e4) : null; };
+  const Q = useMemo(() => { const out: QItem[] = []; const now = new Date().toISOString();
+    leads.forEach(l => { if (!LOP_OPEN.includes(l.status)) return; const w = mins(l.created_at);
+      if (l.status === 'New' && !calls.some((c: any) => c.lead_id === l.id)) { out.push({ l, kind: !l.agent_id ? 'unassigned' : w > ops.firstCallMin ? 'late' : 'new', mins: w, due: l.created_at }); return; }
+      cbs.filter((c: any) => c.lead_id === l.id).forEach((c: any) => out.push({ l, kind: c.t < now ? 'cbLate' : 'callback', mins: Math.abs(mins(c.t)), due: c.t, note: c.note })); });
+    const ord: Record<QK, number> = { unassigned: 0, late: 1, cbLate: 2, new: 3, callback: 4 };
+    return out.sort((x, y) => ord[x.kind] - ord[y.kind] || y.mins - x.mins); }, [leads, calls, cbs, ops.firstCallMin]);
+  return { ops, leads, Q, firstCall };
+}
+const fmtW = (m: number) => m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' m' : Math.floor(m / 1440) + ' d ' + Math.floor(m % 1440 / 60) + ' h';
+let LTAB = 'queue';
 export default function LeadOps() {
-  const { role, me } = useApp();
-  const [tab, setTab] = useState<'queue' | 'day' | 'agents' | 'rules' | 'clean'>(role === 'agent' ? 'day' : 'queue');
-  const tabs: ['queue' | 'day' | 'agents' | 'rules' | 'clean', string][] = role === 'agent' ? [['day', 'My day']] : [['queue', 'Queue'], ['day', 'Agent day'], ['agents', 'Agents'], ['rules', 'Rules'], ['clean', 'Clean up']];
+  const { role, me, ref, staffName, toast, log } = useApp(); const inv = useInvalidate();
+  const [tab, setTabS] = useState(LTAB); const setTab = (t: string) => { LTAB = t; setTabS(t); };
+  const { ops, leads, Q, firstCall } = useLopData();
+  const agents = ref.staff.filter(s => s.role === 'agent' && s.active);
+  if (role === 'agent') return <div><div className="pagehead"><div className="phic"><Icon n="leadops" s={22} /></div><div><h2>My day</h2><p>Everything you need to do today: new leads, callbacks, follow-ups and visits to confirm.</p></div></div><AgentDay fixed={me?.id} /></div>;
+  const cnt = (k: QK) => Q.filter(q => q.kind === k).length;
+  const todayL = leads.filter(l => l.created_at.slice(0, 10) === today()); const fr = todayL.map(firstCall).filter((x): x is number => x != null);
+  const avgFr = fr.length ? Math.round(fr.reduce((x, y) => x + y, 0) / fr.length) : null; const inSla = fr.length ? Math.round(fr.filter(x => x <= ops.firstCallMin).length / fr.length * 100) : null;
+  const openLoad = (id: string) => leads.filter(l => l.agent_id === id && LOP_OPEN.includes(l.status)).length;
+  const lowest = (except?: string | null) => agents.filter(a => a.id !== except).sort((x, y) => openLoad(x.id) - openLoad(y.id))[0];
+  const assignMany = async (pairs: [Lead, string][], why: string) => { if (!pairs.length) return toast('Nothing to assign', 'err'); try { for (const [l, a] of pairs) await update('leads', l.id, { agent_id: a }); await insertMany('lead_events', pairs.map(([l, a]) => ({ lead_id: l.id, type: 'assign', text: `${why} → ${staffName(a)}`, by_name: me?.name }))); log(why, pairs.length + ' leads'); inv('leads', 'lead_events'); toast(`${pairs.length} lead${pairs.length > 1 ? 's' : ''} assigned`); } catch (e: any) { toast(e.message, 'err'); } };
+  const autoAll = () => { const load: Record<string, number> = Object.fromEntries(agents.map(a => [a.id, openLoad(a.id)])); const pairs: [Lead, string][] = []; leads.filter(l => !l.agent_id && LOP_OPEN.includes(l.status)).forEach(l => { const rule = (ops.rules || []).find((r: any) => r.source === l.source && r.to && r.to !== 'round' && load[r.to] !== undefined); const a = rule ? rule.to : Object.entries(load).sort((x, y) => x[1] - y[1])[0]?.[0]; if (a) { load[a]++; pairs.push([l, a]); } }); assignMany(pairs, 'Auto-assigned (lowest open load)'); };
+  const reassignLate = () => { const pairs: [Lead, string][] = []; Q.filter(q => q.kind === 'late').forEach(q => { const a = lowest(q.l.agent_id); if (a) pairs.push([q.l, a.id]); }); assignMany(pairs, `Re-assigned: not called within ${ops.firstCallMin} min`); };
+  const exportCsv = () => { const rows = [['Kind', 'Waiting (min)', 'Lead', 'Phone', 'Source', 'Campaign', 'Agent', 'Note'], ...Q.map(q => [q.kind, q.mins, q.l.name, q.l.phone, q.l.source, q.l.campaign || '', q.l.agent_id ? staffName(q.l.agent_id) : '', q.note || ''])];
+    const csv = '﻿' + rows.map(r => r.map(v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }).join(',')).join('\r\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `lead-queue_${today()}.csv`; a.click(); log('Exported', a.download); };
+  const tabs: [string, string, number | null][] = [['queue', 'Live queue', Q.length], ['day', 'Agent calendar', null], ['agents', 'Agents', agents.length], ['rules', 'Assignment rules', null], ['sla', 'SLA & targets', null], ['clean', 'Duplicates & cleanup', null]];
   return <div>
-    <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>
-    {tab === 'queue' && <Queue />}{tab === 'day' && <AgentDay fixed={role === 'agent' ? me?.id : undefined} />}{tab === 'agents' && <Agents />}{tab === 'rules' && <Rules />}{tab === 'clean' && <Clean />}
+    <div className="pagehead"><div className="phic"><Icon n="leadops" s={22} /></div><div><h2>Lead operations</h2><p>Who calls which lead, how fast, and what is waiting right now.</p></div><div className="row"><button className="btn" onClick={exportCsv}><Icon n="file" />Export</button><button className="btn" onClick={reassignLate}><Icon n="clock" />Re-assign late leads</button><button className="btn pri" onClick={autoAll}><Icon n="leads" />Assign unassigned</button></div></div>
+    <div className="kgrid k5" style={{ marginBottom: 16 }}>
+      <KpiCard l="Waiting for first call" v={cnt('new') + cnt('late') + cnt('unassigned')} s={`${cnt('late')} over ${ops.firstCallMin} min`} ic="clock" onClick={() => setTab('queue')} />
+      <KpiCard l="Unassigned" v={cnt('unassigned')} s="no agent yet" ic="leads" onClick={() => setTab('queue')} />
+      <KpiCard l="Callbacks due today" v={cnt('callback') + cnt('cbLate')} s={cnt('cbLate') + ' late'} ic="phone" onClick={() => setTab('queue')} />
+      <KpiCard l="Avg first response today" v={avgFr != null ? avgFr : '—'} u={avgFr != null ? 'min' : ''} s={inSla != null ? `${inSla}% within ${ops.firstCallMin} min` : 'no calls yet'} ic="reports" />
+      <KpiCard l="Active agents" v={agents.length} s={ref.staff.filter(s => s.role === 'agent').length + ' agents in total'} ic="users" onClick={() => setTab('agents')} />
+    </div>
+    <div className="restog" style={{ marginBottom: 12 }}>{tabs.map(([k, n, c]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}{c != null && <> <span className={'tcount ' + (k === 'queue' && cnt('late') + cnt('unassigned') ? 'warn' : '')}>{c}</span></>}</button>)}</div>
+    {tab === 'queue' && <LiveQueue Q={Q} agents={agents} ops={ops} />}{tab === 'day' && <AgentDay />}{tab === 'agents' && <Agents />}{tab === 'rules' && <Rules />}{tab === 'sla' && <Sla leads={leads} firstCall={firstCall} />}{tab === 'clean' && <Clean />}
   </div>;
 }
-function useOps() { const { ref } = useApp(); return { firstCallMin: 15, maxAttempts: 6, staleDays: 14, mode: 'round', rules: [], hoursFrom: '10:00', hoursTo: '22:00', targets: { calls: 60, bookings: 8 }, ...(ref.settings.lead_ops || {}) } as any; }
-
-function Queue() {
-  const { ref, me, staffName, toast, log } = useApp(); const inv = useInvalidate(); const nav = useNavigate(); const ops = useOps();
-  const { data: leads = [] } = useRows<Lead>('leads', { filters: [['status', 'in', ['New', 'Contacted', 'No answer', 'Interested', 'Thinking']]], order: [['created_at']] });
-  const { data: calls = [] } = useRows<any>('lead_calls', { select: 'lead_id,t' });
-  const agents = ref.staff.filter(s => s.role === 'agent' && s.active);
-  const callsOf = (id: string) => calls.filter(c => c.lead_id === id).length;
-  const unassigned = leads.filter(l => !l.agent_id), late = leads.filter(l => l.status === 'New' && !callsOf(l.id) && mins(l.created_at) > ops.firstCallMin);
-  const assign = async (l: Lead, a: string) => { await update('leads', l.id, { agent_id: a }); await insert('lead_events', { lead_id: l.id, type: 'assign', text: `Assigned to ${staffName(a)}`, by_name: me?.name }); inv('leads'); };
-  const auto = async () => {
-    if (!agents.length) return toast('No active agents', 'err');
-    const load: Record<string, number> = Object.fromEntries(agents.map(a => [a.id, leads.filter(l => l.agent_id === a.id).length]));
-    const evs: any[] = [];
-    for (const l of unassigned) { const rule = (ops.rules || []).find((r: any) => r.source === l.source && r.to && r.to !== 'round' && load[r.to] !== undefined); const a = rule ? rule.to : Object.entries(load).sort((x, y) => x[1] - y[1])[0][0]; load[a]++; await update('leads', l.id, { agent_id: a }); evs.push({ lead_id: l.id, type: 'assign', text: `Auto-assigned to ${staffName(a)}${rule ? ' (rule)' : ' (round-robin)'}`, by_name: 'System' }); }
-    await insertMany('lead_events', evs); log('Auto-assigned leads', `${evs.length} leads`); inv('leads'); toast(`${evs.length} leads assigned`);
-  };
-  return <div>
-    <Kpis items={[{ l: 'Open leads', v: leads.length }, { l: 'Unassigned', v: unassigned.length, cls: unassigned.length ? 'bad' : '' }, { l: `Not called in ${ops.firstCallMin} min`, v: late.length, cls: late.length ? 'bad' : '' }, { l: 'Active agents', v: agents.length }]} />
-    <div className="card flush"><div className="aps-h"><h2>Queue</h2><span className="tcount">{leads.length}</span><div className="grow" />{unassigned.length > 0 && <button className="btn pri sm" onClick={auto}>Assign {unassigned.length} automatically</button>}</div>
-      <div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Lead</th><th>Waiting</th><th>Source</th><th>Status</th><th>Calls</th><th>Agent</th></tr></thead><tbody>
-        {leads.map(l => { const w = mins(l.created_at), bad = l.status === 'New' && !callsOf(l.id) && w > ops.firstCallMin; return <tr key={l.id}><td><a className="plink" href="#" onClick={e => { e.preventDefault(); nav(`/leads/${l.id}`); }}>{l.name}</a><div className="small muted">{l.phone}</div></td><td><b className={bad ? 'db' : ''}>{ago(l.created_at)}</b></td><td className="small">{l.source}</td><td><span className={'pill ' + leadCls(l.status)}>{l.status}</span></td><td>{callsOf(l.id)} / {ops.maxAttempts}</td>
-          <td><select value={l.agent_id || ''} onChange={e => assign(l, e.target.value)} style={{ width: 'auto' }}><option value="">Unassigned</option>{agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></td></tr>; })}
-        {!leads.length && <tr><td colSpan={6}><div className="empty">Queue is empty</div></td></tr>}</tbody></table></div></div>
+function LiveQueue({ Q, agents, ops }: { Q: QItem[]; agents: any[]; ops: any }) {
+  const { me, staffName, toast } = useApp(); const inv = useInvalidate(); const nav = useNavigate();
+  const [q, setQ] = useState(''); const [src, setSrc] = useState('');
+  const lab: Record<QK, [string, string]> = { unassigned: ['No agent', 'p-bad'], late: ['First call late', 'p-bad'], cbLate: ['Callback late', 'p-warn'], new: ['New', 'p-info'], callback: ['Callback today', ''] };
+  const L = Q.filter(x => (!src || x.l.source === src) && (!q || (x.l.name + ' ' + x.l.phone).toLowerCase().includes(q.toLowerCase())));
+  const assign = async (l: Lead, a: string) => { try { await update('leads', l.id, { agent_id: a || null }); await insert('lead_events', { lead_id: l.id, type: 'assign', text: a ? `Assigned to ${staffName(a)}` : 'Unassigned', by_name: me?.name }); inv('leads', 'lead_events'); toast('Lead assigned'); } catch (e: any) { toast(e.message, 'err'); } };
+  return <div className="card flush"><div className="filters" style={{ padding: '14px 16px' }}><div className="sfield" style={{ width: 240 }}><Icon n="search" s={16} /><input type="search" placeholder="Search name or phone" value={q} onChange={e => setQ(e.target.value)} /></div>
+    <select value={src} onChange={e => setSrc(e.target.value)} style={{ width: 'auto' }}><option value="">All sources</option>{SOURCES.map(x => <option key={x}>{x}</option>)}</select><div className="grow" /><span className="small muted">Oldest and most urgent first · first call target {ops.firstCallMin} min</span></div>
+    <div className="tablewrap"><table><thead><tr><th>Waiting</th><th>Lead</th><th>Source</th><th>Why it is here</th><th>Agent</th><th /></tr></thead><tbody>
+      {L.map((x, i) => { const late = x.kind === 'late' || x.kind === 'cbLate' || (x.kind === 'unassigned' && x.mins > ops.firstCallMin); const hhmm = new Date(x.due).toTimeString().slice(0, 5);
+        return <tr key={x.l.id + i} className={late ? 'lop-late' : ''}><td><b className={late ? 'db' : ''}>{fmtW(x.mins)}</b><div className="small muted">{x.kind.startsWith('cb') || x.kind === 'callback' ? 'due ' + hhmm : 'since ' + hhmm}</div></td>
+          <td><button className="lnk" onClick={() => nav(`/leads/${x.l.id}`)}><b>{x.l.name}</b></button><div className="small muted">{x.l.phone}</div></td><td className="small">{x.l.source}{x.l.campaign && <div className="muted">{x.l.campaign}</div>}</td>
+          <td><span className={'pill ' + lab[x.kind][1]}>{lab[x.kind][0]}</span>{x.note && <div className="small muted">{x.note}</div>}</td>
+          <td><select value={x.l.agent_id || ''} onChange={e => assign(x.l, e.target.value)} style={{ width: 'auto' }} aria-label="Agent"><option value="">Unassigned</option>{agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></td>
+          <td><div className="row" style={{ gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap' }}><a className="btn sm pri" href={`tel:${x.l.phone}`}><Icon n="phone" s={13} />Call</a><button className="btn sm" onClick={() => nav(`/leads/${x.l.id}`)}>Open</button></div></td></tr>; })}
+      {!L.length && <tr><td colSpan={6}><div className="empty">Queue is empty. Every new lead has been called.</div></td></tr>}</tbody></table></div></div>;
+}
+function Sla({ leads, firstCall }: { leads: Lead[]; firstCall: (l: Lead) => number | null }) {
+  const { ref, reloadRef, staffName, toast, log } = useApp(); const ops = useOps(); const nav = useNavigate(); const inv = useInvalidate();
+  const { data: calls = [] } = useRows<any>('lead_calls', { select: 'lead_id' });
+  const [o, setO] = useState({ firstCallMin: ops.firstCallMin, maxAttempts: ops.maxAttempts, staleDays: ops.staleDays, retry: (ops.retry || ['1 h', '4 h', 'next day']).join(', '), calls: ops.targets?.calls ?? 60, bookings: ops.targets?.bookings ?? 8, answerRate: ops.targets?.answerRate ?? 60 });
+  const within = leads.map(firstCall).filter((x): x is number => x != null); const pct = within.length ? Math.round(within.filter(x => x <= ops.firstCallMin).length / within.length * 100) : 0;
+  const B: [string, number, number][] = [['Under 5 min', 0, 5], ['5–15 min', 5, 15], ['15–60 min', 15, 60], ['1–4 hours', 60, 240], ['Over 4 hours', 240, 1e9]];
+  const n = (id: string) => calls.filter((c: any) => c.lead_id === id).length;
+  const tries = leads.filter(l => LOP_OPEN.includes(l.status) && n(l.id) >= ops.maxAttempts);
+  const save = async () => { const v = { ...(ref.settings.lead_ops || {}), firstCallMin: +o.firstCallMin, maxAttempts: +o.maxAttempts, staleDays: +o.staleDays, retry: String(o.retry).split(',').map((x: string) => x.trim()).filter(Boolean), targets: { calls: +o.calls, bookings: +o.bookings, answerRate: +o.answerRate } };
+    const { error } = await supabase.from('settings').upsert({ key: 'lead_ops', value: v }, { onConflict: 'key' }); if (error) return toast(error.message, 'err'); log('Saved SLA', ''); await reloadRef(); toast('SLA and targets saved'); };
+  const lost = async (l: Lead) => { try { await update('leads', l.id, { status: 'Not interested' }); await insert('lead_events', { lead_id: l.id, type: 'status', text: `Closed as lost after ${n(l.id)} attempts`, by_name: 'System' }); inv('leads'); toast('Closed as lost'); } catch (e: any) { toast(e.message, 'err'); } };
+  return <div><div className="grid g2" style={{ alignItems: 'start' }}>
+    <div className="card"><div className="card-h"><div><h2>Speed to first call</h2><p className="small muted">{pct}% of called leads got their first call within {ops.firstCallMin} min</p></div></div><HBars rows={B.map(([l, a, b]) => ({ l, v: within.filter(x => x >= a && x < b).length }))} /></div>
+    <div className="card"><div className="card-h"><h2>Rules the team works to</h2></div>
+      <div className="grid2"><Field label="First call within"><select value={o.firstCallMin} onChange={e => setO({ ...o, firstCallMin: +e.target.value })}>{[5, 10, 15, 30, 60].map(m => <option key={m} value={m}>{m} minutes</option>)}</select></Field>
+        <Field label="Most call attempts"><input type="number" value={o.maxAttempts} onChange={e => setO({ ...o, maxAttempts: +e.target.value })} /></Field>
+        <Field label="No answer: try again after"><input value={o.retry} onChange={e => setO({ ...o, retry: e.target.value })} /></Field>
+        <Field label="Close as lost after no reply for"><select value={o.staleDays} onChange={e => setO({ ...o, staleDays: +e.target.value })}>{[7, 14, 21, 30].map(d => <option key={d} value={d}>{d} days</option>)}</select></Field></div>
+      <h3 style={{ margin: '10px 0 6px', fontSize: 13 }}>Daily targets per agent</h3>
+      <div className="grid g3"><Field label="Calls"><input type="number" value={o.calls} onChange={e => setO({ ...o, calls: +e.target.value })} /></Field><Field label="Bookings"><input type="number" value={o.bookings} onChange={e => setO({ ...o, bookings: +e.target.value })} /></Field><Field label="Answer rate %"><input type="number" value={o.answerRate} onChange={e => setO({ ...o, answerRate: +e.target.value })} /></Field></div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn pri" onClick={save}>Save</button></div></div></div>
+    <div className="card flush" style={{ marginTop: 12 }}><div className="card-h" style={{ padding: '14px 18px 0' }}><h2>Reached the attempt limit <span className="tcount">{tries.length}</span></h2><span className="small muted">{ops.maxAttempts}+ calls and still open</span></div>
+      <div className="tablewrap"><table><tbody>{tries.map(l => <tr key={l.id}><td><button className="lnk" onClick={() => nav(`/leads/${l.id}`)}><b>{l.name}</b></button></td><td className="small">{n(l.id)} calls</td><td><span className={'pill ' + leadCls(l.status)}>{l.status}</span></td><td className="small">{l.agent_id ? staffName(l.agent_id) : '—'}</td><td><button className="btn sm" onClick={() => lost(l)}>Close as lost</button></td></tr>)}{!tries.length && <tr><td><div className="empty small">None</div></td></tr>}</tbody></table></div></div>
   </div>;
 }
 

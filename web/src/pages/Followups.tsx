@@ -5,13 +5,14 @@ import { insert, newId, update, useInvalidate, useRows } from '../lib/db';
 import { addDays, daysBetween, fdate, short, today } from '../lib/format';
 import { CountTabs, Field, Icon, Modal, PersonPicker, Search } from '../components/fuparts';
 import type { Task } from '../lib/types';
+import { useUrlParam } from '../lib/urlparam';
 
 export const FU_TYPES = ['Follow-up call', 'Call', 'WhatsApp check-in', 'Visit', 'Labs reminder', 'Installment reminder', 'InBody check'];
 export default function Followups() {
   const { me, role, ref, staffName, toast, log } = useApp(); const inv = useInvalidate(); const nav = useNavigate();
   const { data: tasks = [] } = useRows<Task>('tasks', { order: [['due']] });
   const { data: pats = [] } = useRows('patients', { select: 'id,name,phone' });
-  const [range, setRange] = useState('today'); const [q, setQ] = useState(''); const [type, setType] = useState(''); const [own, setOwn] = useState(role === 'agent' ? me?.id || '' : ''); const [m, setM] = useState<any>(null);
+  const [range, setRange] = useState('today'); const [q, setQ] = useState(''); const [type, setType] = useState(''); const [own, setOwn] = useState(role === 'agent' ? me?.id || '' : ''); const [m, setM] = useState<any>(null); useUrlParam('new', () => setM({ k: 'new' }));
   const open = tasks.filter(t => t.status === 'open'), wk = addDays(today(), 6);
   const k = { over: open.filter(t => t.due < today()).length, today: open.filter(t => t.due === today()).length, week: open.filter(t => t.due > today() && t.due <= wk).length };
   const doneWk = tasks.filter(t => t.status === 'done' && t.done_at && t.done_at.slice(0, 10) >= addDays(today(), -6));

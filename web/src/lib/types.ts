@@ -1,5 +1,5 @@
 export type Role = 'admin'|'subadmin'|'doctor'|'drassist'|'nurse'|'nurseassist'|'reception'|'agent'|'supervisor'|'accountant'|'marketing';
-export interface Staff { id: string; name: string; role: Role; email: string|null; phone: string|null; doctor_id: string|null; active: boolean; auth_user_id: string|null; shift_from?: string|null; shift_to?: string|null }
+export interface Staff { id: string; name: string; role: Role; email: string|null; phone: string|null; doctor_id: string|null; active: boolean; auth_user_id: string|null; shift_from?: string|null; shift_to?: string|null; departments?: string[] }
 export interface Doctor { id: string; name: string; specs: string[]; start_hour: number; end_hour: number; week: Record<string, [number, number] | null>; schedule?: Schedule | null; active: boolean }
 export interface KindSched { slot: number; days: Record<string, [number, number] | null> }
 export type Schedule = Partial<Record<'appt' | 'session' | 'surgery', KindSched>>;

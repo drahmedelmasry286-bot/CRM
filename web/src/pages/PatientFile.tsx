@@ -249,7 +249,7 @@ function Treatment({ P }: { P: Patient }) {
     <span hidden>{me?.id}</span>
   </div>;
 }
-function RxModal({ P, onClose }: { P: Patient; onClose: () => void }) {
+export function RxModal({ P, onClose }: { P: Patient; onClose: () => void }) {
   const { ref, me, toast, log } = useApp(); const inv = useInvalidate();
   const blank = { name: '', dose: '', freq: '', dur: '', note: '' }; const [lines, setLines] = useState([{ ...blank }]);
   const set = (i: number, k: string, v: string) => setLines(ls => ls.map((l, j) => j === i ? { ...l, [k]: v } : l));
