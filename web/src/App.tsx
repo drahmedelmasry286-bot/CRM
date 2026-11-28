@@ -1,0 +1,71 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { qc } from './lib/db';
+import { AppProvider, useApp } from './lib/app';
+import { Layout } from './components/Layout';
+import Login from './pages/Login';
+import Dashboard from './pages/Dashboard';
+import Leads from './pages/Leads';
+import LeadDetail from './pages/LeadDetail';
+import Patients from './pages/Patients';
+import PatientFile from './pages/PatientFile';
+import Appointments from './pages/Appointments';
+import Reception from './pages/Reception';
+import Queue from './pages/Queue';
+import Sessions from './pages/Sessions';
+import Surgeries from './pages/Surgeries';
+import Followups from './pages/Followups';
+import Payments from './pages/Payments';
+import Accounting from './pages/Accounting';
+import Users from './pages/Users';
+import Settings from './pages/Settings';
+import Audit from './pages/Audit';
+import Reports from './pages/Reports';
+import LeadOps from './pages/LeadOps';
+import WhatsApp from './pages/WhatsApp';
+import Action from './pages/Action';
+import Materials from './pages/Materials';
+import { Empty } from './components/ui';
+import type { ReactElement } from 'react';
+
+function Guard({ page, el }: { page: string; el: ReactElement }) {
+  const { can } = useApp();
+  return can(page) ? el : <Empty icon="shield" title="No access" text="Your role can't open this page." />;
+}
+const HOME: Record<string, string> = { agent: '/leads', supervisor: '/leads', reception: '/reception', doctor: '/queue', drassist: '/queue', nurse: '/queue', nurseassist: '/patients', accountant: '/payments', marketing: '/reports' };
+function Shell() {
+  const { ready, session, me, role } = useApp();
+  if (!ready) return <div className="login"><p className="muted">Loading…</p></div>;
+  if (!session) return <Login />;
+  if (!me) return <div className="login"><div className="card"><h2>No staff profile</h2><p className="muted">Your login works, but it isn't linked to a staff member yet. Ask the admin to add you in Users.</p></div></div>;
+  return <Routes>
+    <Route element={<Layout />}>
+      <Route index element={role && HOME[role] ? <Navigate to={HOME[role]} replace /> : <Guard page="dashboard" el={<Dashboard />} />} />
+      <Route path="dashboard" element={<Guard page="dashboard" el={<Dashboard />} />} />
+      <Route path="action" element={<Guard page="action" el={<Action />} />} />
+      <Route path="lead-ops" element={<Guard page="leadops" el={<LeadOps />} />} />
+      <Route path="whatsapp" element={<Guard page="whatsapp" el={<WhatsApp />} />} />
+      <Route path="materials" element={<Guard page="sessions" el={<Materials />} />} />
+      <Route path="reports" element={<Guard page="reports" el={<Reports />} />} />
+      <Route path="leads" element={<Guard page="leads" el={<Leads />} />} />
+      <Route path="leads/:id" element={<Guard page="leads" el={<LeadDetail />} />} />
+      <Route path="patients" element={<Guard page="patients" el={<Patients />} />} />
+      <Route path="patients/:id" element={<Guard page="patients" el={<PatientFile />} />} />
+      <Route path="followups" element={<Guard page="followups" el={<Followups />} />} />
+      <Route path="appointments" element={<Guard page="calendar" el={<Appointments />} />} />
+      <Route path="reception" element={<Guard page="reception" el={<Reception />} />} />
+      <Route path="queue" element={<Guard page="queue" el={<Queue />} />} />
+      <Route path="sessions" element={<Guard page="sessions" el={<Sessions />} />} />
+      <Route path="surgeries" element={<Guard page="surgeries" el={<Surgeries />} />} />
+      <Route path="payments" element={<Guard page="payments" el={<Payments />} />} />
+      <Route path="accounting" element={<Guard page="accounting" el={<Accounting />} />} />
+      <Route path="users" element={<Guard page="users" el={<Users />} />} />
+      <Route path="settings" element={<Guard page="settings" el={<Settings />} />} />
+      <Route path="audit" element={<Guard page="audit" el={<Audit />} />} />
+      <Route path="*" element={<Empty icon="search" title="Page not found" />} />
+    </Route>
+  </Routes>;
+}
+export default function App() {
+  return <QueryClientProvider client={qc}><BrowserRouter><AppProvider><Shell /></AppProvider></BrowserRouter></QueryClientProvider>;
+}

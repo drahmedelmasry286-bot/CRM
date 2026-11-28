@@ -1,0 +1,31 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useApp } from '../lib/app';
+import { update, useInvalidate, useRows } from '../lib/db';
+import { fdate, hm, today } from '../lib/format';
+import { ApptPill, Tabs } from '../components/ui';
+import { DoctorSlots } from '../components/DoctorSlots';
+import { PkgList } from './Sessions';
+import type { Appointment, Pkg } from '../lib/types';
+
+const CHECKS: [string, string][] = [['consent', 'Consent signed'], ['anesth', 'Anaesthesia review'], ['hospital', 'Hospital booked'], ['fasting', 'Fasting instructions']];
+export default function Surgeries() {
+  const [tab, setTab] = useState<'board' | 'up' | 'pkgs'>('board');
+  const { doc, room, toast } = useApp(); const inv = useInvalidate(); const nav = useNavigate();
+  const { data: appts = [] } = useRows<Appointment>('appointments', { filters: [['type', 'eq', 'Surgery']], order: [['date'], ['time']] });
+  const { data: pkgs = [] } = useRows<Pkg>('packages', { filters: [['type', 'eq', 'Surgery']] });
+  const { data: all = [] } = useRows<Appointment>('appointments', { select: 'id,package_id,status,date,patient_id,type' });
+  const { data: pats = [] } = useRows('patients', { select: 'id,name,file_no' });
+  const up = appts.filter(a => a.date >= today() && !['Cancelled', 'Rescheduled'].includes(a.status));
+  const pk = (a: Appointment) => pkgs.find(p => p.id === a.package_id) || pkgs.find(p => p.patient_id === a.patient_id && p.status === 'Active');
+  const tick = async (p: Pkg, k: string) => { await update('packages', p.id, { checks: { ...p.checks, [k]: !p.checks?.[k] } }); inv('packages'); toast('Checklist updated'); };
+  return <div>
+    <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={[['board', 'By doctor'], ['up', 'Upcoming surgeries', up.length], ['pkgs', 'Surgery bookings', pkgs.length]]} /></div>
+    {tab === 'board' && <DoctorSlots defKind="surgery" />}
+    {tab === 'up' && <div className="card flush"><div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Date</th><th>Patient</th><th>Doctor</th><th>Where</th><th>Ready?</th><th>Status</th></tr></thead><tbody>
+      {up.map(a => { const p = pk(a); const n = p ? CHECKS.filter(([k]) => p.checks?.[k]).length : 0; return <tr key={a.id}><td><b>{fdate(a.date)}</b><div className="small muted">{hm(a.time)}</div></td><td><a className="plink" href="#" onClick={e => { e.preventDefault(); a.patient_id && nav(`/patients/${a.patient_id}`); }}>{a.name}</a></td><td className="small">{doc(a.doctor_id).name}</td><td className="small">{room(a.room_id)?.name || '—'}</td>
+        <td>{p ? <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{CHECKS.map(([k, l]) => <button key={k} className={'chipf ' + (p.checks?.[k] ? 'on' : '')} onClick={() => tick(p, k)} title={l}>{l}</button>)}<span className="small muted">{n}/4</span></div> : <span className="muted small">No booking linked</span>}</td><td><ApptPill s={a.status} /></td></tr>; })}
+      {!up.length && <tr><td colSpan={6}><div className="empty">No upcoming surgeries</div></td></tr>}</tbody></table></div></div>}
+    {tab === 'pkgs' && <PkgList rows={pkgs} appts={all} pats={pats} />}
+  </div>;
+}
