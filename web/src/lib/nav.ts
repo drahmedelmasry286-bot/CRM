@@ -14,6 +14,7 @@ export const NAV: (NavItem | { sec: string })[] = [
   { id: 'followups', label: 'Follow-up', path: '/followups', icon: 'followups', roles: ['admin','subadmin','agent','supervisor','doctor','reception'] },
   { sec: 'Clinic operations' },
   { id: 'calendar', label: 'Appointments', path: '/appointments', icon: 'calendar', roles: ['admin','subadmin','agent','supervisor','reception','doctor','drassist'] },
+  { id: 'schedules', label: 'Doctor schedules', path: '/schedules', icon: 'schedule', roles: ['admin','subadmin','reception','doctor','drassist','supervisor','agent'] },
   { id: 'reception', label: 'Reception', path: '/reception', icon: 'reception', roles: ['admin','subadmin','reception'] },
   { id: 'queue', label: 'Doctor queue', path: '/queue', icon: 'queue', roles: ['admin','subadmin','doctor','drassist','nurse'] },
   { id: 'sessions', label: 'Sessions', path: '/sessions', icon: 'sessions', roles: ['admin','subadmin','reception','doctor','accountant','nurse'] },

@@ -25,6 +25,7 @@ import LeadOps from './pages/LeadOps';
 import WhatsApp from './pages/WhatsApp';
 import Action from './pages/Action';
 import Materials from './pages/Materials';
+import Schedules from './pages/Schedules';
 import { Empty } from './components/ui';
 import type { ReactElement } from 'react';
 
@@ -45,6 +46,7 @@ function Shell() {
       <Route path="action" element={<Guard page="action" el={<Action />} />} />
       <Route path="lead-ops" element={<Guard page="leadops" el={<LeadOps />} />} />
       <Route path="whatsapp" element={<Guard page="whatsapp" el={<WhatsApp />} />} />
+      <Route path="schedules" element={<Guard page="schedules" el={<Schedules />} />} />
       <Route path="materials" element={<Guard page="sessions" el={<Materials />} />} />
       <Route path="reports" element={<Guard page="reports" el={<Reports />} />} />
       <Route path="leads" element={<Guard page="leads" el={<Leads />} />} />

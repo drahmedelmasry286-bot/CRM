@@ -1,41 +1,51 @@
-import type { Appointment, Doctor, Invoice, LabTest, Patient, Payment, Pkg, Refund, Installment } from './types';
+import type { Appointment, Doctor, KindSched, Invoice, LabTest, Patient, Payment, Pkg, Refund, Installment } from './types';
 import { addDays, fromMin, nowMin, toMin, today } from './format';
 
 export type Kind = 'appt' | 'session' | 'surgery';
 export const qKind = (a: Appointment): Kind => a.type === 'Surgery' ? 'surgery' : (a.package_id || ['Session', 'InBody'].includes(a.type)) ? 'session' : 'appt';
 export const KINDS: [Kind, string, string][] = [['appt', 'Appointments', 'Consultation'], ['session', 'Sessions', 'Session'], ['surgery', 'Surgeries', 'Surgery']];
 export const ACTIVE = ['Booked', 'Confirmed', 'Arrived', 'With doctor'];
-export const docHours = (d: Doctor, date: string): [number, number] | null => {
-  const dow = String(new Date(date + 'T00:00:00').getDay());
-  if (d.week && Object.prototype.hasOwnProperty.call(d.week, dow)) return d.week[dow];
-  return [d.start_hour, d.end_hour];
+export const kindOfType = (t?: string | null): Kind => t === 'Surgery' ? 'surgery' : (t === 'Session' || t === 'InBody') ? 'session' : 'appt';
+export const DEF_SLOT: Record<Kind, number> = { appt: 30, session: 30, surgery: 120 };
+/** The doctor's schedule for one kind of visit. Falls back to the general week (appointments/sessions) when not set. */
+export function schedFor(d: Doctor, kind: Kind): KindSched {
+  const s = d.schedule?.[kind]; if (s && s.days) return { slot: +s.slot || DEF_SLOT[kind], days: s.days };
+  if (kind === 'surgery') return { slot: 120, days: {} };
+  const days: Record<string, [number, number] | null> = {};
+  for (let i = 0; i < 7; i++) { const k = String(i); days[k] = d.week && Object.prototype.hasOwnProperty.call(d.week, k) ? d.week[k] : [d.start_hour, d.end_hour]; }
+  return { slot: DEF_SLOT[kind], days };
+}
+export const docHours = (d: Doctor, date: string, kind: Kind = 'appt'): [number, number] | null => {
+  const h = schedFor(d, kind).days[String(new Date(date + 'T00:00:00').getDay())]; return h ? [+h[0], +h[1]] : null;
 };
+export const apptLen = (d: Doctor, a: Appointment) => schedFor(d, qKind(a)).slot;
 export function slotLen(kind: Kind, slot: number) { return kind === 'surgery' ? 120 : slot || 30; }
 export interface Slot { t: string; end: string; a?: Appointment; block?: any; free?: boolean }
 export function doctorSlots(d: Doctor, kind: Kind, date: string, appts: Appointment[], blocks: any[], slotOf: (spec?: string | null) => number): Slot[] | null {
-  const h = docHours(d, date); if (!h) return null;
-  const len = slotLen(kind, slotOf(d.specs[0]));
+  const h = docHours(d, date, kind); if (!h) return null; void slotOf;
+  const len = schedFor(d, kind).slot;
   const bk = appts.filter(a => a.doctor_id === d.id && a.date === date && !['Cancelled', 'Rescheduled'].includes(a.status))
-    .map(a => ({ a, s: toMin(a.time), e: toMin(a.time) + (a.type === 'Surgery' ? 120 : slotOf(a.spec)) })).sort((x, y) => x.s - y.s);
+    .map(a => ({ a, s: toMin(a.time), e: toMin(a.time) + apptLen(d, a) })).sort((x, y) => x.s - y.s);
   const bl = blocks.filter(b => b.doctor_id === d.id && b.date === date).map(b => ({ s: toMin(b.time_from), e: toMin(b.time_to), b }));
   const out: Slot[] = []; const isToday = date === today(); const nm = nowMin();
-  let m = h[0] * 60;
-  while (m < h[1] * 60) {
+  let m = Math.round(h[0] * 60); const endM = Math.round(h[1] * 60);
+  while (m < endM) {
     const b = bk.find(x => x.s <= m && x.e > m) || bk.find(x => x.s > m && x.s < m + len);
     if (b) { out.push({ t: fromMin(b.s), end: fromMin(b.e), a: b.a }); m = Math.max(m + 5, b.e); bk.splice(bk.indexOf(b), 1); continue; }
     const k = bl.find(x => x.s <= m && x.e > m); if (k) { out.push({ t: fromMin(m), end: fromMin(k.e), block: k.b }); m = k.e; continue; }
-    if (m + len <= h[1] * 60 && !(date < today() || (isToday && m < nm))) out.push({ t: fromMin(m), end: fromMin(m + len), free: true });
+    if (m + len <= endM && !(date < today() || (isToday && m < nm))) out.push({ t: fromMin(m), end: fromMin(m + len), free: true });
     m += len;
   }
   bk.forEach(b => out.push({ t: fromMin(b.s), end: fromMin(b.e), a: b.a }));
   return out.sort((x, y) => x.t.localeCompare(y.t));
 }
-export function freeTimes(d: Doctor, date: string, appts: Appointment[], blocks: any[], slot: number, ignoreId?: string) {
-  const h = docHours(d, date); if (!h) return [];
-  const taken = appts.filter(a => a.doctor_id === d.id && a.date === date && !['Cancelled', 'Rescheduled', 'No-show'].includes(a.status) && a.id !== ignoreId).map(a => [toMin(a.time), toMin(a.time) + (a.type === 'Surgery' ? 120 : slot)]);
+export function freeTimes(d: Doctor, date: string, appts: Appointment[], blocks: any[], kind: Kind, ignoreId?: string) {
+  const h = docHours(d, date, kind); if (!h) return [];
+  const slot = schedFor(d, kind).slot;
+  const taken = appts.filter(a => a.doctor_id === d.id && a.date === date && !['Cancelled', 'Rescheduled', 'No-show'].includes(a.status) && a.id !== ignoreId).map(a => [toMin(a.time), toMin(a.time) + apptLen(d, a)]);
   blocks.filter(b => b.doctor_id === d.id && b.date === date).forEach(b => taken.push([toMin(b.time_from), toMin(b.time_to)]));
   const out: { time: string; free: boolean }[] = []; const nm = nowMin();
-  for (let m = h[0] * 60; m + slot <= h[1] * 60; m += slot) { const busy = taken.some(([a, b]) => m < b && m + slot > a); out.push({ time: fromMin(m), free: !busy && !(date === today() && m < nm) && date >= today() }); }
+  for (let m = Math.round(h[0] * 60); m + slot <= Math.round(h[1] * 60); m += slot) { const busy = taken.some(([a, b]) => m < b && m + slot > a); out.push({ time: fromMin(m), free: !busy && !(date === today() && m < nm) && date >= today() }); }
   return out;
 }
 // ---------- patients ----------

@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../lib/app';
 import { supabase } from '../lib/supabase';
 import { insert, newId, update, useInvalidate, useRows } from '../lib/db';
-import { account, ACTIVE, labDist, labFlag, labRange, patStage, qKind } from '../lib/clinic';
+import { account, ACTIVE, labDist, labFlag, labRange, patStage, qKind, type Kind } from '../lib/clinic';
 import { lineChart, barSpark, type Pt } from '../lib/charts';
 import { age, bmi, daysBetween, fdate, fdateY, fx, hm, money, nf, short, today } from '../lib/format';
 import { ApptPill, Avatar, Field, Icon, Loading, Modal, Tabs } from '../components/ui';
@@ -55,7 +55,7 @@ export default function PatientFile() {
     <nav className="ptabs3">{TABS.filter(t => t[0] !== 'billing' || moneyOk).map(([k, n]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>)}</nav>
     <div>
       {tab === 'overview' && <Overview P={P} appts={appts} inbody={inbody} tasks={tasks} st={st} go={setTab} />}
-      {tab === 'appts' && <Appts P={P} appts={appts} tasks={tasks} onBook={() => setModal('book')} />}
+      {tab === 'appts' && <Appts P={P} appts={appts} tasks={tasks} onBook={(t?: string) => setModal(t ? 'book:' + t : 'book')} />}
       {tab === 'results' && <Results P={P} inbody={inbody} op={st.op?.date} />}
       {tab === 'treatment' && <Treatment P={P} />}
       {tab === 'billing' && moneyOk && <Billing P={P} pkgs={pkgs} appts={appts} />}
@@ -64,7 +64,7 @@ export default function PatientFile() {
     </div>
     {modal === 'wa' && <WaModal name={P.name} phone={P.phone} vars={{ doctor: nv ? doc(nv.doctor_id).name : doc(P.doctor_id).name, date: nv ? fdate(nv.date) : '', time: nv ? hm(nv.time) : '', clinic: 'Dr. Ahmed El Masry clinic' }} onClose={() => setModal(null)} />}
     {modal === 'pay' && <PayModal patientId={P.id} onClose={() => setModal(null)} />}
-    {modal === 'book' && <BookModal o={{ patientId: P.id, docId: P.doctor_id || undefined }} onClose={() => setModal(null)} />}
+    {modal?.startsWith('book') && <BookModal o={{ patientId: P.id, docId: P.doctor_id || undefined, type: modal.split(':')[1] || undefined }} onClose={() => setModal(null)} />}
   </div>;
 }
 
@@ -101,21 +101,35 @@ function Overview({ P, appts, inbody, tasks, st, go }: any) {
 }
 
 /* ---------------- appointments ---------------- */
-function Appts({ P, appts, tasks, onBook }: { P: Patient; appts: Appointment[]; tasks: Task[]; onBook: () => void }) {
+function Appts({ P, appts, tasks, onBook }: { P: Patient; appts: Appointment[]; tasks: Task[]; onBook: (type?: string) => void }) {
   const { doc, room, staffName, me, toast } = useApp(); const inv = useInvalidate(); const [open, setOpen] = useState<string | null>(null);
-  const up = appts.filter(a => a.date >= today() && ACTIVE.includes(a.status)).reverse(), past = appts.filter(a => !up.includes(a) && a.status !== 'Rescheduled');
+  const [kf, setKf] = useState<'all' | Kind>('all'); const [df, setDf] = useState('');
+  const live = appts.filter(a => a.status !== 'Rescheduled');
+  const docIds = [...new Set(live.map(a => a.doctor_id).filter(Boolean))] as string[];
+  const shown = live.filter(a => (kf === 'all' || qKind(a) === kf) && (!df || a.doctor_id === df));
+  const up = shown.filter(a => a.date >= today() && ACTIVE.includes(a.status)).reverse(), past = shown.filter(a => !up.includes(a));
+  const cnt = (k: 'all' | Kind) => live.filter(a => (k === 'all' || qKind(a) === k) && (!df || a.doctor_id === df) && a.date >= today() && ACTIVE.includes(a.status)).length;
+  const tot = (k: 'all' | Kind) => live.filter(a => (k === 'all' || qKind(a) === k) && (!df || a.doctor_id === df)).length;
+  const KL: Record<string, string> = { all: 'All', appt: 'Appointments', session: 'Sessions', surgery: 'Surgeries' };
+  const bookType = kf === 'surgery' ? 'Surgery' : kf === 'session' ? 'Session' : kf === 'appt' ? 'Consultation' : undefined;
   const item = (a: Appointment, isUp: boolean) => { const k = qKind(a); return <button key={a.id} className={'api ' + (isUp ? '' : 'past')} onClick={() => setOpen(a.id)}>
     <div className="apd"><b>{+a.date.slice(8)}</b><span>{short(a.date).split(' ')[1]}</span></div>
     <div className="apt"><b>{hm(a.time)}</b><span>{isUp ? (daysBetween(today(), a.date) === 0 ? 'Today' : daysBetween(today(), a.date) === 1 ? 'Tomorrow' : `In ${daysBetween(today(), a.date)} days`) : a.date.slice(0, 4)}</span></div>
-    <div className="apm"><div><span className={'apk ' + (k === 'surgery' ? 'k-s' : k === 'session' ? 'k-n' : 'k-a')}>{k === 'surgery' ? 'Surgery' : k === 'session' ? 'Session' : a.type}</span><b>{a.type}</b></div><span>{doc(a.doctor_id).name}{room(a.room_id) ? ' · ' + room(a.room_id)!.name : ''}</span></div>
+    <div className="apm"><div><span className={'apk ' + (k === 'surgery' ? 'k-s' : k === 'session' ? 'k-n' : 'k-a')}>{k === 'surgery' ? 'Surgery' : k === 'session' ? 'Session' : 'Appointment'}</span><b>{a.type}</b></div><span>{doc(a.doctor_id).name}{room(a.room_id) ? ' · ' + room(a.room_id)!.name : ''}</span></div>
     <ApptPill s={a.status} /></button>; };
   const done = async (t: Task) => { await update('tasks', t.id, { status: 'done', done_at: new Date().toISOString(), outcome: 'Done' }); inv('tasks'); toast('Follow-up done'); };
+  const what = kf === 'all' ? 'appointments' : KL[kf].toLowerCase();
   return <div>
-    <div className="card aps"><div className="aps-h"><h2>Upcoming</h2><span className="tcount">{up.length}</span><div className="grow" /><button className="btn sm pri" onClick={onBook}><Icon n="plus" />Book</button></div>{up.map(a => item(a, true))}{!up.length && <div className="empty small">No upcoming appointments</div>}</div>
-    {tasks.length > 0 && <div className="card aps"><div className="aps-h"><h2>Follow-up calls</h2><span className="tcount">{tasks.length}</span></div>{tasks.map(t => <div key={t.id} className="api fu"><div className="apd"><b>{+t.due.slice(8)}</b><span>{short(t.due).split(' ')[1]}</span></div><div className="apt"><b className={t.due < today() ? 'db' : ''}>{t.due < today() ? 'Overdue' : fdate(t.due)}</b><span>{staffName(t.owner_id)}</span></div><div className="apm"><div><span className="apk k-f">{t.type}</span></div><span>{t.note}</span></div><button className="btn sm" onClick={() => done(t)}><Icon n="check" s={13} />Done</button></div>)}</div>}
-    <div className="card aps"><div className="aps-h"><h2>Past</h2><span className="tcount">{past.length}</span></div>{past.map(a => item(a, false))}{!past.length && <div className="empty small">None yet</div>}</div>
+    <div className="apf">
+      <div className="apf-k">{(['all', 'appt', 'session', 'surgery'] as const).map(k => <button key={k} className={'apf-b ' + (kf === k ? 'on' : '') + (k !== 'all' ? ' kk-' + k : '')} onClick={() => setKf(k)}>
+        {k !== 'all' && <i />}<span>{KL[k]}</span><em>{tot(k)}</em>{cnt(k) > 0 && <small>{cnt(k)} upcoming</small>}</button>)}</div>
+      {docIds.length > 1 && <div className="perseg apf-d"><button className={!df ? 'on' : ''} onClick={() => setDf('')}>All doctors</button>{docIds.map(id => <button key={id} className={df === id ? 'on' : ''} onClick={() => setDf(id)}>{doc(id).name}</button>)}</div>}
+    </div>
+    <div className="card aps"><div className="aps-h"><h2>Upcoming {kf !== 'all' ? KL[kf].toLowerCase() : ''}</h2><span className="tcount">{up.length}</span><div className="grow" /><button className="btn sm pri" onClick={() => onBook(bookType)}><Icon n="plus" />{kf === 'surgery' ? 'Book surgery' : kf === 'session' ? 'Book session' : kf === 'appt' ? 'Book appointment' : 'Book'}</button></div>{up.map(a => item(a, true))}{!up.length && <div className="empty small">No upcoming {what}{df ? ` with ${doc(df).name}` : ''}</div>}</div>
+    {tasks.length > 0 && kf === 'all' && <div className="card aps"><div className="aps-h"><h2>Follow-up calls</h2><span className="tcount">{tasks.length}</span></div>{tasks.map(t => <div key={t.id} className="api fu"><div className="apd"><b>{+t.due.slice(8)}</b><span>{short(t.due).split(' ')[1]}</span></div><div className="apt"><b className={t.due < today() ? 'db' : ''}>{t.due < today() ? 'Overdue' : fdate(t.due)}</b><span>{staffName(t.owner_id)}</span></div><div className="apm"><div><span className="apk k-f">{t.type}</span></div><span>{t.note}</span></div><button className="btn sm" onClick={() => done(t)}><Icon n="check" s={13} />Done</button></div>)}</div>}
+    <div className="card aps"><div className="aps-h"><h2>Past {kf !== 'all' ? KL[kf].toLowerCase() : ''}</h2><span className="tcount">{past.length}</span></div>{past.map(a => item(a, false))}{!past.length && <div className="empty small">None yet</div>}</div>
     {open && <ApptModal id={open} onClose={() => setOpen(null)} />}
-    <span hidden>{me?.id}</span>
+    <span hidden>{me?.id}{P.id}</span>
   </div>;
 }
 

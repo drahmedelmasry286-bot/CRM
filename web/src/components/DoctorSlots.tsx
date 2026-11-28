@@ -18,7 +18,7 @@ export function DoctorSlots({ defKind }: { defKind: Kind }) {
   const slotOf = (s?: string | null) => ref.specs.find(x => x.id === s)?.slot_minutes || 30;
   const slots = useMemo(() => sel ? doctorSlots(sel, kind, date, appts, blocks, slotOf) : null, [sel, kind, date, appts, blocks]);
   const defRoom = (dId: string) => (kind === 'surgery' ? ref.rooms.find(r => r.type === 'Surgery') : kind === 'session' ? ref.rooms.find(r => r.doctor_id === dId && r.type !== 'Consultation') || ref.rooms.find(r => r.doctor_id === dId) : ref.rooms.find(r => r.doctor_id === dId && r.type === 'Consultation') || ref.rooms.find(r => r.doctor_id === dId));
-  const kl = KINDS.find(x => x[0] === kind)!; const h = sel ? docHours(sel, date) : null; const rm = sel ? defRoom(sel.id) : undefined;
+  const kl = KINDS.find(x => x[0] === kind)!; const h = sel ? docHours(sel, date, kind) : null; const rm = sel ? defRoom(sel.id) : undefined;
   const cnt = (dId: string) => appts.filter(a => a.doctor_id === dId && qKind(a) === kind && !['Cancelled', 'Rescheduled'].includes(a.status)).length;
   const free = (dId: string) => { const d = ref.doctors.find(x => x.id === dId)!; const s = doctorSlots(d, kind, date, appts, blocks, slotOf); return s ? s.filter(x => x.free).length : null; };
   const dlabel = date === today() ? 'Today' : date === addDays(today(), 1) ? 'Tomorrow' : date === addDays(today(), -1) ? 'Yesterday' : fdate(date);
@@ -29,7 +29,7 @@ export function DoctorSlots({ defKind }: { defKind: Kind }) {
       {role !== 'doctor' && <button className="btn pri" style={{ marginLeft: 'auto' }} onClick={() => kind === 'appt' ? setBook({ docId: sel?.id, date, type: 'Consultation', room: rm?.id }) : setSvc(true)}><Icon n="plus" />Add {kind === 'appt' ? 'appointment' : kind === 'session' ? 'session' : 'surgery'}</button>}
     </div>
     <div className="drlay">
-      <div className="card flush drdocs"><div className="drdocs-h">Doctors</div>{docs.map(d => { const hh = docHours(d, date), c = cnt(d.id); return <button key={d.id} className={'drd ' + (d.id === sel?.id ? 'on' : '')} onClick={() => setDocId(d.id)}><Avatar name={d.name} size={30} /><div><b>{d.name}</b><span>{hh ? `${c} booked · ${free(d.id)} free` : 'Off this day'}</span></div>{c > 0 && <em>{c}</em>}</button>; })}</div>
+      <div className="card flush drdocs"><div className="drdocs-h">Doctors</div>{docs.map(d => { const hh = docHours(d, date, kind), c = cnt(d.id); return <button key={d.id} className={'drd ' + (d.id === sel?.id ? 'on' : '')} onClick={() => setDocId(d.id)}><Avatar name={d.name} size={30} /><div><b>{d.name}</b><span>{hh ? `${c} booked · ${free(d.id)} free` : 'Off this day'}</span></div>{c > 0 && <em>{c}</em>}</button>; })}</div>
       <div className="card flush drs">
         {sel ? <><div className="drs-h"><Avatar name={sel.name} size={40} /><div><h2>{sel.name}</h2><span>{h ? `Works ${fromMin(h[0] * 60)} – ${fromMin(h[1] * 60)}` : 'Off this day'}{rm ? ` · ${rm.name}` : ''} · {sel.specs.map(s => ref.specs.find(x => x.id === s)?.name).join(', ')}</span></div></div>
           {!slots ? <div className="empty"><Icon n="calendar" s={24} /><p>{sel.name} doesn't work on {fdate(date)}.</p></div> : slots.map((x, i) => {

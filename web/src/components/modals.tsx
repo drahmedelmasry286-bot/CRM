@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useApp } from '../lib/app';
 import { fetchRows, insert, insertMany, newId, update, useInvalidate } from '../lib/db';
-import { freeTimes, KINDS } from '../lib/clinic';
+import { freeTimes, KINDS, kindOfType, schedFor } from '../lib/clinic';
 import { addDays, fdate, hm, money, nf, today } from '../lib/format';
 import type { Appointment, Invoice, Patient } from '../lib/types';
 import { ApptPill, Avatar, Field, Icon, Modal } from './ui';
@@ -49,7 +49,7 @@ export function BookModal({ o, onClose }: { o: BookOpts; onClose: () => void }) 
   })(); }, []);
   useEffect(() => { (async () => { setAppts(await fetchRows('appointments', { filters: [['doctor_id', 'eq', docId], ['date', 'eq', date]] })); setBlocks(await fetchRows('doctor_blocks', { filters: [['doctor_id', 'eq', docId], ['date', 'eq', date]] })); })(); }, [docId, date]);
   const d = doc(docId), slot = ref.specs.find(s => s.id === spec)?.slot_minutes || 30;
-  const times = useMemo(() => freeTimes(d, date, appts, blocks, type === 'Surgery' ? 120 : slot, o.rescheduleId), [d, date, appts, blocks, slot, type]);
+  const times = useMemo(() => freeTimes(d, date, appts, blocks, kindOfType(type), o.rescheduleId), [d, date, appts, blocks, type]); void slot;
   const docs = ref.doctors.filter(x => !spec || x.specs.includes(spec));
   async function save() {
     if (!person) return toast('Choose the patient first', 'err');
@@ -207,41 +207,74 @@ export function PayModal({ patientId, invoiceId, onClose }: { patientId?: string
 
 /* ---------- add session package or surgery ---------- */
 export function AddServiceModal({ patientId, type = 'Session', onClose }: { patientId?: string; type?: string; onClose: () => void }) {
-  const { ref, me, toast, log } = useApp(); const inv = useInvalidate();
+  const { ref, me, toast, log, doc } = useApp(); const inv = useInvalidate();
   const [person, setPerson] = useState<Person | null>(null); const [kind, setKind] = useState(type);
   const list = ref.services.filter(s => s.active && (kind === 'Surgery' ? s.type === 'Surgery' : s.type !== 'Surgery'));
-  const [sid, setSid] = useState(''); const [docId, setDocId] = useState(ref.doctors[0]?.id || ''); const [disc, setDisc] = useState(''); const [plan, setPlan] = useState('0'); const [book, setBook] = useState(false); const [busy, setBusy] = useState(false);
-  const [booking, setBooking] = useState<BookOpts | null>(null);
+  const [sid, setSid] = useState(''); const [docId, setDocId] = useState(ref.doctors[0]?.id || ''); const [disc, setDisc] = useState(''); const [plan, setPlan] = useState('0'); const [book, setBook] = useState(true); const [busy, setBusy] = useState(false);
+  const [date, setDate] = useState(''); const [time, setTime] = useState(''); const [room, setRoom] = useState('');
+  const [appts, setAppts] = useState<Appointment[]>([]); const [blocks, setBlocks] = useState<any[]>([]);
   useEffect(() => { if (patientId) supabase.from('patients').select('id,name,phone,file_no').eq('id', patientId).single().then(({ data }) => data && setPerson({ kind: 'patient', id: data.id, name: data.name, phone: data.phone, sub: `File ${data.file_no}` })); }, []);
   useEffect(() => { setSid(list[0]?.id || ''); }, [kind]);
   const s = ref.services.find(x => x.id === sid);
-  if (booking) return <BookModal o={booking} onClose={onClose} />;
+  const isSurg = kind === 'Surgery';
+  const docs = ref.doctors.filter(x => !s?.spec || x.specs.includes(s.spec));
+  useEffect(() => { if (docs.length && !docs.some(x => x.id === docId)) setDocId(docs[0].id); }, [sid]);
+  const d = doc(docId); const sk = isSurg ? 'surgery' as const : 'session' as const; const slot = d ? schedFor(d, sk).slot : 30;
+  const horizon = useMemo(() => Array.from({ length: 21 }, (_, k) => addDays(today(), k)), []);
+  useEffect(() => { if (!docId) return; (async () => {
+    setAppts(await fetchRows('appointments', { filters: [['doctor_id', 'eq', docId], ['date', 'gte', horizon[0]], ['date', 'lte', horizon[horizon.length - 1]]] }));
+    setBlocks(await fetchRows('doctor_blocks', { filters: [['doctor_id', 'eq', docId], ['date', 'gte', horizon[0]], ['date', 'lte', horizon[horizon.length - 1]]] }));
+  })(); }, [docId]);
+  const days = useMemo(() => !d ? [] : horizon.map(dt => { const ts = freeTimes(d, dt, appts, blocks, sk); return { dt, works: ts.length > 0, free: ts.filter(t => t.free).length }; }).filter(x => x.works), [d, appts, blocks, slot]);
+  useEffect(() => { const first = days.find(x => x.free > 0); setDate(first ? first.dt : ''); setTime(''); }, [days]);
+  const times = useMemo(() => d && date ? freeTimes(d, date, appts, blocks, sk) : [], [d, date, appts, blocks, sk]);
   async function save() {
     if (!person || person.kind !== 'patient') return toast('Choose a patient with a file', 'err'); if (!s) return toast('Choose the service', 'err');
+    if (book && (!date || !time)) return toast('Pick a free date and time, or choose "Book later"', 'err');
     setBusy(true);
     try {
-      const d = +disc || 0;
-      const invRow = await insert<Invoice>('invoices', { id: 'INV-' + Date.now().toString(36).toUpperCase().slice(-6), patient_id: person.id, item: s.name, doctor_id: docId, price: s.price, discount: d, discount_status: d > 0 ? 'Pending' : 'None', date: today() });
-      const n = +plan; if (n > 1) { const net = s.price - d, each = Math.round(net / n); await insertMany('installments', Array.from({ length: n }, (_, k) => ({ invoice_id: invRow.id, k, due: addDays(today(), 30 * k), amount: k === n - 1 ? net - each * (n - 1) : each, paid_part: 0 }))); }
+      const dsc = +disc || 0;
+      const invRow = await insert<Invoice>('invoices', { id: 'INV-' + Date.now().toString(36).toUpperCase().slice(-6), patient_id: person.id, item: s.name, doctor_id: docId, price: s.price, discount: dsc, discount_status: dsc > 0 ? 'Pending' : 'None', date: today() });
+      const n = +plan; if (n > 1) { const net = s.price - dsc, each = Math.round(net / n); await insertMany('installments', Array.from({ length: n }, (_, k) => ({ invoice_id: invRow.id, k, due: addDays(today(), 30 * k), amount: k === n - 1 ? net - each * (n - 1) : each, paid_part: 0 }))); }
       const pk = await insert<any>('packages', { id: newId('PS'), patient_id: person.id, service_id: s.id, type: s.type === 'Surgery' ? 'Surgery' : 'Session', spec: s.spec, doctor_id: docId, session_count: s.session_count, price: s.price, invoice_id: invRow.id, status: 'Active', approval: s.type === 'Surgery' ? 'Pending' : 'Not needed', checks: {} });
-      log('Added ' + (s.type === 'Surgery' ? 'surgery' : 'session package'), `${person.name} · ${s.name}`); inv('invoices', 'packages', 'invoice_balances', 'installments');
-      toast(`${s.name} added for ${person.name}`);
-      if (book) setBooking({ patientId: person.id, docId, type: s.type === 'Surgery' ? 'Surgery' : 'Session', spec: s.spec || undefined, packageId: pk.id }); else onClose();
+      if (book) {
+        const tp = s.type === 'Surgery' ? 'Surgery' : 'Session';
+        const A = await insert<Appointment>('appointments', { id: newId('A'), date, time, doctor_id: docId, spec: s.spec || null, patient_id: person.id, name: person.name, phone: person.phone, status: 'Booked', type: tp, room_id: room || null, package_id: pk.id });
+        await insert('appointment_events', { appointment_id: A.id, text: 'Booked', by_name: me?.name });
+        await insert('wa_log', { to_name: person.name, template: 'Booking confirmation', status: 'Queued' });
+      }
+      log('Added ' + (s.type === 'Surgery' ? 'surgery' : 'session package'), `${person.name} · ${s.name}${book ? ` · ${date} ${time}` : ''}`); inv('invoices', 'packages', 'invoice_balances', 'installments', 'appointments', 'appointment_events');
+      toast(book ? `${s.name} added and booked on ${fdate(date)} at ${time}` : `${s.name} added for ${person.name}`); onClose();
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   }
-  return <Modal wide title={kind === 'Surgery' ? 'Add surgery' : 'Add session package'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={save}>{book ? 'Add and book first date' : 'Add'}</button></>}>
+  const freeN = times.filter(t => t.free).length;
+  return <Modal wide title={isSurg ? 'Add surgery' : 'Add session package'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={save}>{book ? (time ? `Add & book ${fdate(date)} · ${time}` : 'Add & book') : 'Add'}</button></>}>
     <div className="as-step"><span>1</span>Patient</div>
     <PersonPicker value={person} onChange={setPerson} allowLeads={false} />
     <div className="as-step"><span>2</span>Service</div>
     <div className="perseg" style={{ marginBottom: 10 }}>{['Session', 'Surgery'].map(k => <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{k === 'Session' ? 'Sessions & packages' : 'Surgery'}</button>)}</div>
     <div className="grid2">
       <Field label="Service"><select value={sid} onChange={e => setSid(e.target.value)}>{list.map(x => <option key={x.id} value={x.id}>{x.name} · {nf(x.price)} EGP{x.session_count > 1 ? ` · ${x.session_count} sessions` : ''}</option>)}</select></Field>
-      <Field label="Doctor"><select value={docId} onChange={e => setDocId(e.target.value)}>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
+      <Field label="Doctor"><select value={docId} onChange={e => setDocId(e.target.value)}>{docs.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
       <Field label="Discount (EGP)" hint="needs approval"><input type="number" value={disc} onChange={e => setDisc(e.target.value)} placeholder="0" /></Field>
       <Field label="Pay in"><select value={plan} onChange={e => setPlan(e.target.value)}><option value="0">One payment</option>{[2, 3, 4, 6].map(n => <option key={n} value={n}>{n} monthly installments</option>)}</select></Field>
     </div>
-    <label className="row" style={{ gap: 8, marginTop: 6 }}><input type="checkbox" checked={book} onChange={e => setBook(e.target.checked)} /> Book the first date now</label>
-    {s && <div className="kvr tot" style={{ marginTop: 10 }}><span>Total</span><b>{money(s.price - (+disc || 0))}</b></div>}
+    <div className="as-step"><span>3</span>{isSurg ? 'Surgery date' : 'First session'}
+      <div className="perseg" style={{ marginInlineStart: 'auto' }}><button className={book ? 'on' : ''} onClick={() => setBook(true)}>Book now</button><button className={!book ? 'on' : ''} onClick={() => setBook(false)}>Book later</button></div>
+    </div>
+    {book && <>
+      {!days.length ? <div className="muted small" style={{ padding: '6px 2px' }}>{d?.name} has no {isSurg ? 'surgery' : 'session'} days in the next 3 weeks. Set them in Doctor schedules.</div> : <>
+        <div className="daychips">{days.map(x => <button key={x.dt} disabled={!x.free} className={date === x.dt ? 'on' : ''} onClick={() => { setDate(x.dt); setTime(''); }}>
+          <b>{new Date(x.dt + 'T00:00').toLocaleDateString('en-GB', { weekday: 'short' })}</b><span>{new Date(x.dt + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span><em>{x.free ? `${x.free} free` : 'Full'}</em></button>)}</div>
+        <div className="row" style={{ gap: 10, alignItems: 'center', margin: '10px 0 6px', flexWrap: 'wrap' }}>
+          <span className="small muted">{date ? `${d?.name} · ${fdate(date)} · ${freeN} free · ${slot}-min slots` : 'Pick a day'}</span>
+          <div className="grow" />
+          <select value={room} onChange={e => setRoom(e.target.value)} style={{ maxWidth: 220 }}><option value="">{isSurg ? 'Operating room…' : "Doctor's usual room"}</option>{ref.rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+        </div>
+        <div className="slots">{times.map(t => <button key={t.time} disabled={!t.free} className={time === t.time ? 'on' : ''} onClick={() => setTime(t.time)}>{t.time}</button>)}</div>
+      </>}
+    </>}
+    {s && <div className="kvr tot" style={{ marginTop: 12 }}><span>Total</span><b>{money(s.price - (+disc || 0))}</b></div>}
   </Modal>;
 }
 export const kindLabel = (k: string) => KINDS.find(x => x[0] === k)?.[1] || k;
