@@ -32,13 +32,14 @@ export function DoctorSlots({ defKind, lock }: { defKind: Kind; lock?: boolean }
       <div className="card flush drdocs"><div className="drdocs-h">Doctors</div>{docs.map(d => { const hh = docHours(d, date, kind), c = cnt(d.id); return <button key={d.id} className={'drd ' + (d.id === sel?.id ? 'on' : '')} onClick={() => setDocId(d.id)}><Avatar name={d.name} size={30} /><div><b>{d.name}</b><span>{hh ? `${c} booked · ${free(d.id)} free` : 'Off this day'}</span></div>{c > 0 && <em>{c}</em>}</button>; })}</div>
       <div className="card flush drs">
         {sel ? <><div className="drs-h"><Avatar name={sel.name} size={40} /><div><h2>{sel.name}</h2><span>{h ? `Works ${fromMin(h[0] * 60)} – ${fromMin(h[1] * 60)}` : 'Off this day'}{rm ? ` · ${rm.name}` : ''} · {sel.specs.map(s => ref.specs.find(x => x.id === s)?.name).join(', ')}</span></div></div>
-          {!slots ? <div className="empty"><Icon n="calendar" s={24} /><p>{sel.name} doesn't work on {fdate(date)}.</p></div> : slots.map((x, i) => {
+          {!slots ? <div className="empty"><Icon n="calendar" s={24} /><p>{sel.name} doesn't work on {fdate(date)}.</p></div> : <div className="drlist">{slots.filter(x => (x.a && qKind(x.a) === kind) || x.block).map((x, i) => {
             if (x.a && qKind(x.a) !== kind) { const k = qKind(x.a); return <div key={i} className="drsl blk"><div className="drsl-t"><b>{x.t}</b><span>{x.end}</span></div><div className="drsl-m"><b>Busy</b><span>Doctor has {k === 'surgery' ? 'a surgery' : k === 'session' ? 'a session' : 'an appointment'} at this time</span></div></div>; }
             if (x.a) { const a = x.a, k = qKind(a), r = room(a.room_id); return <div key={i} className={'drsl bk ' + (k === kind ? '' : 'other')} onClick={() => setOpen(a.id)}><div className="drsl-t"><b>{x.t}</b><span>{x.end}</span></div><div className="drsl-m"><span className={'apk ' + (k === 'surgery' ? 'k-s' : k === 'session' ? 'k-n' : 'k-a')}>{k === 'surgery' ? 'Surgery' : k === 'session' ? 'Session' : a.type}</span><b>{a.name}</b><span>{a.type}{r ? ' · ' + r.name : ''}</span></div><ApptPill s={a.status} /></div>; }
             if (x.block) return <div key={i} className="drsl blk"><div className="drsl-t"><b>{x.t}</b><span>{x.end}</span></div><div className="drsl-m"><b>Blocked</b><span>{x.block.reason || 'Not available'}</span></div></div>;
             return <div key={i} className="drsl free"><div className="drsl-t"><b>{x.t}</b><span>{x.end}</span></div><div className="drsl-m"><span className="drfree">Free</span></div>{role !== 'doctor' && <button className="btn sm" onClick={() => setBook({ docId: sel.id, date, time: x.t, type: kl[2], spec: sel.specs[0], room: rm?.id })}><Icon n="plus" s={13} />Book {kind === 'appt' ? 'appointment' : kl[2].toLowerCase()}</button>}</div>;
-          })}
-          {slots && !slots.length && <div className="empty small">No free time left on this day.</div>}</> : <div className="empty">No doctors</div>}
+          })}</div>}
+          {slots && !slots.some(x => (x.a && qKind(x.a) === kind) || x.block) && <div className="empty small">No bookings on {fdate(date)} · {slots.filter(x => x.free).length} free slots</div>}
+          </> : <div className="empty">No doctors</div>}
       </div>
     </div>
     {book && <BookModal o={book} onClose={() => setBook(null)} />}
