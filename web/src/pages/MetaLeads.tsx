@@ -61,8 +61,9 @@ function LeadRow({ l, admin, onSaved }: { l: MetaLead; admin: boolean; onSaved: 
   const dirty = st !== l.status || amt !== (l.amount != null ? String(l.amount) : '') || svc !== (l.service || '');
   const ans = answersOf(l.raw_fields); const a = l.admin;
   const save = async () => {
-    const n = amt.trim() === '' ? null : Number(amt);
-    if (n !== null && (!isFinite(n) || n < 0)) return toast('The amount must be a number', 'err');
+    // the amount only matters for Paid; for other statuses the existing amount is kept as it is
+    const n = st !== 'converted' || amt.trim() === '' ? null : Number(amt);
+    if (st === 'converted' && n !== null && (!isFinite(n) || n < 0)) return toast('The amount must be a number', 'err');
     setBusy(true);
     try {
       const r = await metaSave(l.leadgen_id, st, st === 'converted' ? n : (l.amount ?? null), svc.trim() || null);
