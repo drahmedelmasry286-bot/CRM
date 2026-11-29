@@ -9,10 +9,10 @@
 // Contacted / Interested by the day the status changed, Paid by the day it was paid.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/app';
-import { Field, Icon } from '../components/ui';
+import { Icon } from '../components/ui';
 import {
-  META_LABEL, META_PILL, META_STAGE, META_STATUSES, MetaAuthError, metaCounts, metaList, metaLogin, metaLogout, metaMe, metaSave, metaSession,
-  type MetaLead, type MetaStatus, type MetaUser,
+  META_LABEL, META_STAGE, META_STATUSES, MetaAuthError, metaCounts, metaList, metaSave,
+  type MetaLead, type MetaStatus,
 } from '../lib/metaCrm';
 
 const PER = 100;   // the leads system sends 100 at a time
@@ -52,27 +52,6 @@ const answersOf = (raw: MetaLead['raw_fields']) => Object.entries(raw || {})
   .filter(([k, v]) => v != null && String(v).trim() && !SKIP.test(k.trim()))
   .map(([k, v]) => [k.replace(/_/g, ' ').trim(), String(v).replace(/_/g, ' ')] as [string, string]);
 
-/* ---------------- login to the leads system ---------------- */
-function MetaLogin({ onIn }: { onIn: (u: MetaUser) => void }) {
-  const s = metaSession();
-  const [f, setF] = useState({ username: s.user?.username || '', password: '', code: s.code });
-  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
-  const go = async () => {
-    if (!f.username || !f.password || !f.code) return setErr('Enter the username, the password and the access code');
-    setBusy(true); setErr('');
-    try { onIn(await metaLogin(f.username, f.password, f.code)); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
-  };
-  return <div className="card" style={{ maxWidth: 440, margin: '10px auto', padding: 22 }}>
-    <h2 style={{ marginTop: 0 }}>Connect to the Meta leads system</h2>
-    <p className="small muted" style={{ marginTop: 0 }}>Meta form leads are kept in the leads system, so status changes go straight to Meta. Log in once with your leads-system account (the same username, password and access code as the old leads dashboard).</p>
-    <Field label="Username"><input value={f.username} onChange={e => setF({ ...f, username: e.target.value })} autoCapitalize="off" spellCheck={false} autoComplete="username" /></Field>
-    <Field label="Password"><input type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} autoComplete="current-password" onKeyDown={e => e.key === 'Enter' && go()} /></Field>
-    <Field label="Access code"><input type="password" value={f.code} onChange={e => setF({ ...f, code: e.target.value })} autoComplete="off" onKeyDown={e => e.key === 'Enter' && go()} /></Field>
-    {err && <div className="small" style={{ color: 'var(--bad)', marginBottom: 8 }}>{err}</div>}
-    <button className="btn pri" style={{ width: '100%' }} disabled={busy} onClick={go}>{busy ? 'Connecting…' : 'Connect'}</button>
-  </div>;
-}
-
 /* ---------------- one lead row ---------------- */
 function LeadRow({ l, admin, onSaved }: { l: MetaLead; admin: boolean; onSaved: () => void }) {
   const { toast } = useApp();
@@ -90,7 +69,7 @@ function LeadRow({ l, admin, onSaved }: { l: MetaLead; admin: boolean; onSaved: 
       const sent = (r.synced || []).map(s => META_STAGE[s]).filter(Boolean);
       toast(st === 'converted' && n === null ? 'Saved — add the amount so Meta counts the payment (stage_4_booked)' : 'Saved · Meta has: ' + (sent.join(' → ') || 'stage_1_new'));
       onSaved();
-    } catch (e: any) { toast(e instanceof MetaAuthError ? 'Please connect to the leads system again' : 'Not saved: ' + e.message, 'err'); if (e instanceof MetaAuthError) onSaved(); }
+    } catch (e: any) { toast(e instanceof MetaAuthError ? e.message : 'Not saved: ' + e.message, 'err'); }
     finally { setBusy(false); }
   };
   return <>
@@ -128,7 +107,7 @@ function LeadRow({ l, admin, onSaved }: { l: MetaLead; admin: boolean; onSaved: 
 
 /* ---------------- the tab ---------------- */
 export default function MetaLeads() {
-  const [user, setUser] = useState<MetaUser | null>(() => metaSession().token ? metaSession().user : null);
+  const { role, me } = useApp();
   const [status, setStatus] = useState<MetaStatus>('new');
   const [counts, setCounts] = useState<Partial<Record<MetaStatus, number>>>({});
   const [rows, setRows] = useState<MetaLead[]>([]); const [hasMore, setHasMore] = useState(false); const [page, setPage] = useState(0);
@@ -136,40 +115,35 @@ export default function MetaLeads() {
   const [rk, setRk] = useState('all'); const [cf, setCf] = useState(''); const [ct, setCt] = useState('');
   const [loading, setLoading] = useState(true); const [err, setErr] = useState('');
   const seq = useRef(0);
-  const admin = user?.role === 'admin';
-  const lost = useCallback(() => { setUser(null); }, []);
+  const admin = role === 'admin' || role === 'subadmin';   // the server also sends the ad IDs only to these
 
   const load = useCallback(async (quiet = false) => {
-    if (!metaSession().token) return lost();
     const my = ++seq.current; if (!quiet) setLoading(true);
     const r = rangeOf(rk, cf, ct);
     try {
       const [c, l] = await Promise.all([metaCounts(r.from, r.to), metaList({ status, offset: page * PER, q: qLive || undefined, ...r })]);
       if (my !== seq.current) return;
       setCounts(c.counts || {}); setRows(l.leads || []); setHasMore(!!l.has_more); setErr('');
-    } catch (e: any) { if (my !== seq.current) return; if (e instanceof MetaAuthError) return lost(); setErr(e.message); }
+    } catch (e: any) { if (my !== seq.current) return; setErr(e.message); }
     finally { if (my === seq.current) setLoading(false); }
-  }, [status, page, qLive, rk, cf, ct, lost]);
+  }, [status, page, qLive, rk, cf, ct]);
 
-  // check the saved login once, then load; refresh every 30 s while the tab is open
-  useEffect(() => { if (user) metaMe().then(setUser).catch(e => { if (e instanceof MetaAuthError) lost(); }); }, []);  // eslint-disable-line
-  useEffect(() => { if (user) load(); }, [user, load]);
+  // load, then refresh every 30 s while the tab is open (not while someone is typing)
+  useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    if (!user) return; const t = setInterval(() => {
+    const t = setInterval(() => {
       const a = document.activeElement as HTMLElement | null;
       if (!(a && ['SELECT', 'INPUT', 'TEXTAREA'].includes(a.tagName) && a.closest('.metaleads'))) load(true);
     }, 30000); return () => clearInterval(t);
-  }, [user, load]);
+  }, [load]);
   useEffect(() => { const t = setTimeout(() => { setQLive(q.trim()); setPage(0); }, 350); return () => clearTimeout(t); }, [q]);
 
-  if (!user) return <MetaLogin onIn={u => { setUser(u); setPage(0); }} />;
   const searching = !!qLive;
   return <div className="metaleads">
     <div className="row" style={{ marginBottom: 12, gap: 8 }}>
-      <span className="small muted">Meta form leads from the leads system · status changes are sent to Meta · signed in as <b>{user.full_name}</b>{admin && <span className="pill p-acc" style={{ marginInlineStart: 6 }}>Admin</span>}</span>
+      <span className="small muted">Meta form leads from the leads system · status changes are sent to Meta · {me?.name && <>signed in as <b>{me.name}</b></>}</span>
       <div className="grow" style={{ flex: 1 }} />
       <button className="btn sm ghost" onClick={() => load()}><Icon n="refresh" s={14} />Refresh</button>
-      <button className="btn sm ghost" onClick={() => { metaLogout(); setUser(null); }}>Disconnect</button>
     </div>
     <div className="grid" style={{ gridTemplateColumns: 'repeat(5,minmax(0,1fr))', marginBottom: 14 }}>
       {META_STATUSES.map(s => <button key={s} className="card kpi kpi2" style={{ textAlign: 'start', cursor: 'pointer', ...(!searching && status === s ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 3px var(--accent-soft)' } : {}) }}
@@ -188,7 +162,7 @@ export default function MetaLeads() {
       </div>
       {err && <div className="empty" style={{ color: 'var(--bad)' }}>Could not load the Meta leads: {err} <button className="btn sm" onClick={() => load()}>Try again</button></div>}
       <div className="tablewrap"><table><thead><tr><th>Lead</th><th>Phone</th><th>Source</th><th>When</th><th>Status</th><th /></tr></thead><tbody>
-        {rows.map(l => <LeadRow key={l.leadgen_id} l={l} admin={admin} onSaved={() => { if (!metaSession().token) lost(); else load(true); }} />)}
+        {rows.map(l => <LeadRow key={l.leadgen_id} l={l} admin={admin} onSaved={() => load(true)} />)}
         {!rows.length && !loading && !err && <tr><td colSpan={6}><div className="empty">{searching ? 'No Meta lead matches that.' : 'No leads here.'}</div></td></tr>}
         {loading && !rows.length && <tr><td colSpan={6}><div className="empty">Loading…</div></td></tr>}
       </tbody></table></div>
