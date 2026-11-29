@@ -7,6 +7,7 @@ import { Avatar, Field, Icon, Loading, Modal } from '../components/ui';
 import type { Lead } from '../lib/types';
 import { useUrlParam } from '../lib/urlparam';
 import { supabase } from '../lib/supabase';
+import MetaLeads from './MetaLeads';
 
 export const LEAD_STATUSES = ['New', 'Contacted', 'No answer', 'Interested', 'Thinking', 'Booked', 'Attended', 'Not interested', 'Wrong number'];
 export const leadCls = (s: string) => ({ New: 'p-info', Booked: 'p-good', Attended: 'p-good', Interested: 'p-acc', Thinking: 'p-warn', 'No answer': 'p-warn', 'Not interested': 'p-bad', 'Wrong number': 'p-bad' } as Record<string, string>)[s] || '';
@@ -40,7 +41,8 @@ export default function Leads() {
     <div className="pagehead"><div className="phic"><Icon n="leads" s={22} /></div><div><h2>{mineOnly ? 'My leads' : 'All leads'}</h2><p>{mineOnly ? 'Only leads assigned to you are shown.' : 'Meta and Google leads arrive automatically. Add DMs, calls, walk-ins and referrals by hand or by CSV.'}</p></div>
       <div className="row">{sup && <button className="btn" disabled={!sel.length} onClick={() => setModal('assign')}>{sel.length ? `Assign selected (${sel.length})` : 'Assign selected'}</button>}
         {role !== 'marketing' && <><button className="btn" onClick={() => setModal('import')}>Import CSV</button>{sup && <button className="btn" onClick={() => setModal('sim')}>Simulate Meta lead</button>}<button className="btn pri" onClick={() => setModal('add')}><Icon n="plus" />Add lead</button></>}</div></div>
-    <div className="tabs">{SRC_TABS.map(([k, n]) => <button key={k} className={f.src === k ? 'on' : ''} onClick={() => set({ src: k, campaign: '' })}>{n} <span className="tag">{L.filter(l => inTab(l, k)).length}</span></button>)}</div>
+    <div className="tabs">{SRC_TABS.map(([k, n]) => <button key={k} className={f.src === k ? 'on' : ''} onClick={() => set({ src: k, campaign: '' })}>{n} {k !== 'meta' && <span className="tag">{L.filter(l => inTab(l, k)).length}</span>}</button>)}</div>
+    {f.src === 'meta' ? <MetaLeads /> : <>
     <div className="grid" style={{ gridTemplateColumns: 'repeat(5,minmax(0,1fr))', marginBottom: 14 }}>{KPI_ST.map(([st, ic, tone]) => <button key={st} className={'card kpi kpi2 tone-' + tone} style={{ textAlign: 'start', cursor: 'pointer', ...(f.status === st ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 3px var(--accent-soft)' } : {}) }} onClick={() => set({ status: f.status === st ? '' : st })}><div className="kic"><Icon n={ic} s={18} /></div><div className="v">{srcL.filter(l => l.status === st).length}</div><div className="l">{st}</div></button>)}</div>
     <div className="card flush">
       <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--line)' }} className="filters">
@@ -61,7 +63,7 @@ export default function Leads() {
         {!list.length && <tr><td colSpan={9}><div className="empty">No leads match these filters</div></td></tr>}
       </tbody></table></div>
       {list.length > 300 && <div className="small muted" style={{ padding: 12 }}>Showing the newest 300 of {list.length}. Use the filters to narrow down.</div>}
-    </div>
+    </div></>}
     {modal === 'add' && <AddLead onClose={() => setModal('')} />}
     {modal === 'import' && <ImportCsv leads={L} onClose={() => setModal('')} />}
     {modal === 'assign' && <AssignLeads ids={sel} leads={L} onClose={() => setModal('')} onDone={() => setSel([])} />}
