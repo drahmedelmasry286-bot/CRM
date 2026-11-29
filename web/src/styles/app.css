@@ -1465,3 +1465,22 @@ table:not(.ptable) td:last-child,table:not(.ptable) th:last-child{border-inline-
 table:not(.ptable) tbody tr:nth-child(even) td{background:#f3f5fb}
 table:not(.ptable) tbody tr:hover td{background:#e9efff!important}
 table:not(.ptable) td .empty{background:transparent}
+/* doctor slot list: striped rows, booked only */
+.drlist>.drsl:nth-child(even){background:#f3f5fb}
+.drlist>.drsl.bk:hover{background:#e9efff}
+.drlist>.drsl{border-bottom:1px solid #e3e7f1}
+/* stronger stripes */
+table:not(.ptable) tbody tr:nth-child(even) td,.drlist>.drsl:nth-child(even){background:#e8ecf7!important}
+table:not(.ptable) tbody tr:nth-child(odd) td,.drlist>.drsl:nth-child(odd){background:#fff}
+table:not(.ptable) td{border-bottom:1px solid #d3d9e8!important}
+table:not(.ptable) td,table:not(.ptable) th{border-inline-end:1px solid #d9deeb}
+table:not(.ptable) th{background:#dfe4f2!important;color:#2b3147!important}
+.drlist>.drsl{border-bottom:1px solid #d3d9e8!important}
+table:not(.ptable) tbody tr:hover td,.drlist>.drsl.bk:hover{background:#d6e0ff!important}
+/* dark navy separators between rows */
+table:not(.ptable) td{border-bottom:1px solid #1e2a5a!important}
+table:not(.ptable) th{border-bottom:2px solid #1e2a5a!important}
+table:not(.ptable) tbody tr:last-child td{border-bottom:0!important}
+.drlist>.drsl{border-bottom:1px solid #1e2a5a!important}
+.drlist>.drsl:last-child{border-bottom:0!important}
+.drs-h{border-bottom:2px solid #1e2a5a!important}
