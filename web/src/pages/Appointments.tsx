@@ -6,6 +6,8 @@ import { ApptPill, Search, Tabs } from '../components/ui';
 import { DoctorSlots } from '../components/DoctorSlots';
 import { ApptModal, BookModal } from '../components/modals';
 import type { Appointment } from '../lib/types';
+import { kindOfType } from '../lib/clinic';
+const isAppt = (a: { type?: string | null }) => kindOfType(a.type) === 'appt';
 
 export default function Appointments() {
   const [tab, setTab] = useState<'board' | 'list' | 'month' | 'wait' | 'req'>('board');
@@ -13,7 +15,7 @@ export default function Appointments() {
   const { data: rq = [] } = useRows('booking_requests', { filters: [['status', 'eq', 'Pending']] });
   return <div>
     <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={[['board', 'By doctor'], ['list', 'All appointments'], ['month', 'Month'], ['wait', 'Waiting list', wl.length], ['req', 'Booking requests', rq.length]]} /></div>
-    {tab === 'board' && <DoctorSlots defKind="appt" />}
+    {tab === 'board' && <DoctorSlots defKind="appt" lock />}
     {tab === 'list' && <AllList />}
     {tab === 'month' && <Month />}
     {tab === 'wait' && <Waitlist rows={wl} />}
@@ -24,7 +26,7 @@ function AllList() {
   const { doc, ref } = useApp();
   const [from, setFrom] = useState(today()); const [to, setTo] = useState(addDays(today(), 6)); const [q, setQ] = useState(''); const [st, setSt] = useState(''); const [dc, setDc] = useState(''); const [open, setOpen] = useState<string | null>(null);
   const { data = [] } = useRows<Appointment>('appointments', { filters: [['date', 'gte', from], ['date', 'lte', to]], order: [['date'], ['time']] });
-  const L = data.filter(a => a.status !== 'Rescheduled' && (!st || a.status === st) && (!dc || a.doctor_id === dc) && (!q || (a.name + (a.phone || '')).toLowerCase().includes(q.toLowerCase())));
+  const L = data.filter(a => isAppt(a) && a.status !== 'Rescheduled' && (!st || a.status === st) && (!dc || a.doctor_id === dc) && (!q || (a.name + (a.phone || '')).toLowerCase().includes(q.toLowerCase())));
   return <div>
     <div className="card fu2-bar"><Search value={q} onChange={setQ} placeholder="Search patient" /><input type="date" value={from} onChange={e => setFrom(e.target.value)} style={{ width: 'auto' }} /><input type="date" value={to} onChange={e => setTo(e.target.value)} style={{ width: 'auto' }} />
       <select value={dc} onChange={e => setDc(e.target.value)}><option value="">All doctors</option>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
@@ -56,7 +58,7 @@ function Month() {
   const [ym, setYm] = useState(today().slice(0, 7)); const [day, setDay] = useState<string | null>(null); const [open, setOpen] = useState<string | null>(null); const { doc } = useApp();
   const first = ym + '-01', start = addDays(first, -new Date(first + 'T00:00:00').getDay()), last = addDays(addDays(first, 32).slice(0, 7) + '-01', -1);
   const { data = [] } = useRows<Appointment>('appointments', { select: 'id,date,time,name,type,status,doctor_id', filters: [['date', 'gte', start], ['date', 'lte', addDays(start, 41)]], order: [['time']] });
-  const A = data.filter(a => !['Cancelled', 'Rescheduled'].includes(a.status));
+  const A = data.filter(a => isAppt(a) && !['Cancelled', 'Rescheduled'].includes(a.status));
   const move = (n: number) => { const d = new Date(first + 'T00:00:00'); d.setMonth(d.getMonth() + n); setYm(d.toISOString().slice(0, 7)); };
   const days = Array.from({ length: 42 }, (_, i) => addDays(start, i));
   const label = new Date(first + 'T00:00:00').toLocaleString('en-GB', { month: 'long', year: 'numeric' });
