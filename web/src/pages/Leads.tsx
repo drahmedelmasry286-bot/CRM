@@ -13,11 +13,13 @@ export const LEAD_STATUSES = ['New', 'Contacted', 'No answer', 'Interested', 'Th
 export const leadCls = (s: string) => ({ New: 'p-info', Booked: 'p-good', Attended: 'p-good', Interested: 'p-acc', Thinking: 'p-warn', 'No answer': 'p-warn', 'Not interested': 'p-bad', 'Wrong number': 'p-bad' } as Record<string, string>)[s] || '';
 export const SOURCES = ['Meta form', 'Google Ads', 'WhatsApp', 'Instagram DM', 'Facebook DM', 'Referral', 'Phone call', 'Walk-in', 'Website form'];
 
-const SRC_TABS: [string, string, string[] | null][] = [['all', 'All leads', null], ['meta', 'Meta forms', ['Meta form']], ['google', 'Google', ['Google Ads']], ['dms', 'DMs', ['Instagram DM', 'Facebook DM', 'WhatsApp']], ['other', 'Calls, walk-ins & referrals', ['Phone call', 'Walk-in', 'Referral', 'Website form']]];
+// Meta forms first: those are the real leads (from the Meta leads system). Google and DMs
+// tabs are hidden until those sources are connected.
+const SRC_TABS: [string, string, string[] | null][] = [['meta', 'Meta forms', ['Meta form']], ['all', 'All leads', null], ['other', 'Calls, walk-ins & referrals', ['Phone call', 'Walk-in', 'Referral', 'Website form']]];
 const KPI_ST: [string, string, string][] = [['New', 'plus', 'blue'], ['Contacted', 'phone', 'teal'], ['Interested', 'flag', 'amber'], ['Booked', 'check', 'green'], ['Not interested', 'x', 'red']];
 export const normPhone = (p: string) => { let d = String(p || '').replace(/\D/g, ''); if (d.startsWith('0020')) d = d.slice(4); else if (d.startsWith('20') && d.length === 12) d = d.slice(2); if (d.length === 10 && d.startsWith('1')) d = '0' + d; return d; };
 export const validPhone = (p: string) => /^01[0125]\d{8}$/.test(p);
-const F = { src: 'all', q: '', status: '', agent: '', campaign: '' };
+const F = { src: 'meta', q: '', status: '', agent: '', campaign: '' };
 
 export default function Leads() {
   const { me, role, staffName, ref } = useApp(); const nav = useNavigate();
