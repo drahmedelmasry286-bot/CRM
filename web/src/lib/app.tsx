@@ -52,7 +52,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toast = (msg: string, kind: 'ok' | 'err' = 'ok') => { const id = Date.now() + Math.random(); setToasts(t => [...t, { id, msg, kind }]); setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4200); };
   const ctx: Ctx = {
     session, me, ready, ref, reloadRef, role, lang, setLang: (l: string) => { setLangS(l); try { localStorage.setItem('lang', l); } catch { /* ignore */ } },
-    can: p => !!P && (!!P.pages[p] || p === 'action'), cap: k => !!P?.caps[k],
+    can: p => !!P && (!!P.pages[p] || (p === 'action' && me?.role !== 'forms')), cap: k => !!P?.caps[k],
     money: !!P?.caps['money.view'], clinical: !!P?.caps['medical.view'], clinicalWrite: !!P?.caps['medical.edit'],
     doc: id => ref.doctors.find(d => d.id === id) || ({ id: '', name: '—', specs: [], start_hour: 10, end_hour: 18, week: {}, active: true } as Doctor),
     room: id => ref.rooms.find(r => r.id === id), spec: id => ref.specs.find(s => s.id === id),

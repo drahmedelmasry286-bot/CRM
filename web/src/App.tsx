@@ -26,6 +26,8 @@ import WhatsApp from './pages/WhatsApp';
 import Action from './pages/Action';
 import Materials from './pages/Materials';
 import Schedules from './pages/Schedules';
+import PublicForm from './pages/PublicForm';
+import FormSubmissions from './pages/FormSubmissions';
 import { Empty } from './components/ui';
 import type { ReactElement } from 'react';
 
@@ -33,7 +35,7 @@ function Guard({ page, el }: { page: string; el: ReactElement }) {
   const { can } = useApp();
   return can(page) ? el : <Empty icon="shield" title="No access" text="Your role can't open this page." />;
 }
-const HOME: Record<string, string> = { agent: '/leads', supervisor: '/leads', reception: '/reception', doctor: '/queue', drassist: '/queue', nurse: '/queue', nurseassist: '/patients', accountant: '/payments', marketing: '/reports' };
+const HOME: Record<string, string> = { agent: '/leads', supervisor: '/leads', reception: '/reception', doctor: '/queue', drassist: '/queue', nurse: '/queue', nurseassist: '/patients', accountant: '/payments', marketing: '/reports', forms: '/form-submissions' };
 function Shell() {
   const { ready, session, me, role } = useApp();
   if (!ready) return <div className="login"><p className="muted">Loading…</p></div>;
@@ -63,11 +65,14 @@ function Shell() {
       <Route path="accounting" element={<Guard page="accounting" el={<Accounting />} />} />
       <Route path="users" element={<Guard page="users" el={<Users />} />} />
       <Route path="settings" element={<Guard page="settings" el={<Settings />} />} />
+      <Route path="form-submissions" element={<Guard page="forms" el={<FormSubmissions />} />} />
       <Route path="audit" element={<Guard page="audit" el={<Audit />} />} />
       <Route path="*" element={<Empty icon="search" title="Page not found" />} />
     </Route>
   </Routes>;
 }
 export default function App() {
+  // the patient intake form is public: no login, no staff app around it
+  if (/^\/form\/?$/.test(window.location.pathname)) return <PublicForm />;
   return <QueryClientProvider client={qc}><BrowserRouter><AppProvider><Shell /></AppProvider></BrowserRouter></QueryClientProvider>;
 }

@@ -11,6 +11,7 @@ export const NAV: (NavItem | { sec: string })[] = [
   { id: 'whatsapp', label: 'WhatsApp templates', path: '/whatsapp', icon: 'whatsapp', roles: ['admin','subadmin','supervisor','marketing'] },
   { sec: 'Patients' },
   { id: 'patients', label: 'Patient files', path: '/patients', icon: 'patients', roles: ['admin','subadmin','reception','doctor','drassist','nurse','nurseassist'] },
+  { id: 'forms', label: 'Form submissions', path: '/form-submissions', icon: 'note', roles: ['admin','subadmin','reception','forms'] },
   { id: 'followups', hide: true, label: 'Follow-up', path: '/followups', icon: 'followups', roles: ['admin','subadmin','agent','supervisor','doctor','reception'] },
   { sec: 'Clinic operations' },
   { id: 'calendar', label: 'Appointments', path: '/appointments', icon: 'calendar', roles: ['admin','subadmin','agent','supervisor','reception','doctor','drassist'] },
@@ -31,4 +32,4 @@ export const pagesFor = (r: Role) => (NAV.filter(n => 'id' in n) as NavItem[]).f
 export const MONEY_ROLES: Role[] = ['admin','subadmin','reception','accountant','supervisor'];
 export const CLINICAL_ROLES: Role[] = ['admin','subadmin','doctor','drassist','nurse','nurseassist'];
 export const CLINICAL_WRITE: Role[] = ['admin','subadmin','doctor','drassist','nurse'];
-export const ROLE_LABEL: Record<Role, string> = { admin: 'Admin', subadmin: 'Sub-admin', doctor: 'Doctor', drassist: 'Doctor assistant', nurse: 'Nurse', nurseassist: 'Nurse assistant', reception: 'Reception', agent: 'Call agent', supervisor: 'Supervisor', accountant: 'Accountant', marketing: 'Marketing' };
+export const ROLE_LABEL: Record<Role, string> = { admin: 'Admin', subadmin: 'Sub-admin', doctor: 'Doctor', drassist: 'Doctor assistant', nurse: 'Nurse', nurseassist: 'Nurse assistant', reception: 'Reception', agent: 'Call agent', supervisor: 'Supervisor', accountant: 'Accountant', marketing: 'Marketing', forms: 'Forms only' };

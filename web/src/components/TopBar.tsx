@@ -18,6 +18,7 @@ export function useQuickActions(open: (m: string) => void): QA[] {
   if (can('calendar') && !['doctor', 'drassist'].includes(role || '')) a.push({ label: 'Book appointment', ic: 'calendar', run: () => open('book') });
   if (can('sessions') && role !== 'accountant') a.push({ label: 'Session or surgery', ic: 'sessions', run: () => open('service') });
   if (money && ['admin', 'subadmin', 'reception', 'accountant'].includes(role || '')) a.push({ label: 'Record payment', ic: 'money', run: () => open('pay') });
+  if (can('forms')) a.push({ label: 'Patient form link', ic: 'note', run: () => nav('/form-submissions?send=1') });
   if (can('accounting')) a.push({ label: 'Expense', ic: 'accounting', run: () => nav('/accounting?new=expense') });
   if (can('followups')) a.push({ label: 'Follow-up task', ic: 'followups', run: () => nav('/followups?new=1') });
   return a;
@@ -76,12 +77,13 @@ export function useNavCounts(): Record<string, number> {
   const { data: newLeads = [] } = useRows<any>('leads', { select: 'id', filters: [['status', 'eq', 'New'], ...(agent ? [['agent_id', 'eq', me?.id] as any] : [])] }, can('leads'));
   const { data: td = [] } = useRows<any>('appointments', { select: 'id,status,doctor_id', filters: [['date', 'eq', T]] }, can('reception') || can('queue'));
   const { data: due = [] } = useRows<any>('tasks', { select: 'id', filters: [['status', 'eq', 'open'], ['due', 'lte', T]] }, can('followups'));
+  const { data: forms = [] } = useRows<any>('form_submissions', { select: 'id', filters: [['status', 'eq', 'new']] }, can('forms'));
   const { data: disc = [] } = useRows<any>('invoices', { select: 'id', filters: [['discount_status', 'eq', 'Pending']] }, can('payments'));
   const acts = openOnly(useActionItems());
   const qDoc = me?.doctor_id || null;
   return {
     leads: newLeads.length, reception: td.filter((a: any) => ['Booked', 'Confirmed'].includes(a.status)).length,
     queue: td.filter((a: any) => ['Arrived', 'With doctor'].includes(a.status) && (!qDoc || a.doctor_id === qDoc)).length,
-    followups: due.length, payments: disc.length, action: acts.filter(x => x.pri === 'urgent').length,
+    followups: due.length, payments: disc.length, forms: forms.length, action: acts.filter(x => x.pri === 'urgent').length,
   };
 }

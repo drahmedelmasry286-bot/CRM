@@ -124,7 +124,9 @@ export function NewPatientModal({ initial = '', onClose, onCreated, leadId, form
   const [forms, setForms] = useState<any[]>([]); const [busy, setBusy] = useState(false);
   const set = (k: string, v: any) => setF((x: any) => ({ ...x, [k]: v }));
   useEffect(() => { (async () => {
-    setForms(await fetchRows('form_submissions', { filters: [['status', 'eq', 'new']], order: [['at', false]], limit: 6 }));
+    const fs = await fetchRows('form_submissions', { filters: [['status', 'in', ['new', 'reviewed']]], order: [['at', false]], limit: 6 });
+    if (formId && !fs.some((x: any) => x.id === formId)) fs.unshift(...await fetchRows('form_submissions', { filters: [['id', 'eq', formId]] }));
+    setForms(fs);
     if (leadId) { const { data } = await supabase.from('leads').select('*').eq('id', leadId).single(); if (data) setF((x: any) => ({ ...x, name: data.name, phone: data.phone, source: data.source || '' })); }
   })(); }, []);
   useEffect(() => { if (formId && forms.length) { const fm = forms.find(x => x.id === formId); if (fm) useForm(fm); } }, [forms]);
@@ -141,7 +143,7 @@ export function NewPatientModal({ initial = '', onClose, onCreated, leadId, form
       const fileNo = `${today().slice(0, 4)}-${String((count || 0) + 1001).slice(-4)}`;
       const p = await insert<Patient>('patients', { id: newId('P'), file_no: fileNo, name: f.name.trim(), phone: f.phone.trim(), gender: f.gender, dob: f.dob || null, national_id: f.national_id || null, address: f.address || null, source: f.source, doctor_id: f.doctor_id || null, lead_id: leadId || null, medical: { height: f.height, blood: f.blood, allergies: f.allergies, chronic: f.chronic }, intake: { ...(f.intake || {}), name: f.name, phone: f.phone }, questionnaire: {} });
       if (f.weight) await insert('inbody', { id: newId('IB'), patient_id: p.id, date: today(), weight: +f.weight, data: {}, note: 'First visit' });
-      if (f._form) await update('form_submissions', f._form, { status: 'used' });
+      if (f._form) await update('form_submissions', f._form, { status: 'used', patient_id: p.id, reviewed_by: me?.id || null, reviewed_at: new Date().toISOString() });
       if (leadId) { await update('leads', leadId, { patient_id: p.id, status: 'Attended' }); await insert('lead_events', { lead_id: leadId, type: 'status', text: `Patient file ${fileNo} opened`, by_name: me?.name }); }
       log('Created patient file', `${p.name} · ${fileNo}`); inv('patients', 'leads', 'form_submissions');
       toast(`File ${fileNo} created for ${p.name}`); onCreated ? onCreated(p) : onClose();
