@@ -1597,3 +1597,6 @@ input:not([type]){border:1px solid var(--line);background:var(--surface);border-
 .ppick-none{padding:14px;color:var(--muted);font-size:13.5px}
 /* any search box without its own style */
 input[type=search]{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 11px;width:100%}
+/* waiting list header */
+.wl-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.wl-head b{display:block;color:#1e2a5a;font-size:15px}.wl-head span{font-size:12.5px;color:var(--muted)}

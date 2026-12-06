@@ -65,14 +65,14 @@ const Chips = ({ items, value, onChange, empty }: { items: { id: string; name: s
   items.length ? <div className="bk-chips">{items.map(x => <button key={x.id} type="button" disabled={x.off} className={value === x.id ? 'on' : ''} onClick={() => onChange(x.id)}><b>{x.name}</b>{x.sub && <span>{x.sub}</span>}</button>)}</div> : <div className="bk-empty">{empty}</div>;
 
 /* ---------------- appointment & session booking ---------------- */
-export interface FlowOpts { kind: 'appt' | 'session'; patientId?: string; leadId?: string; docId?: string; date?: string; time?: string; room?: string; packageId?: string; rescheduleId?: string; branchId?: string; serviceId?: string }
-export function BookFlowModal({ o, onClose }: { o: FlowOpts; onClose: () => void }) {
+export interface FlowOpts { kind: 'appt' | 'session'; patientId?: string; leadId?: string; docId?: string; date?: string; time?: string; room?: string; packageId?: string; rescheduleId?: string; branchId?: string; serviceId?: string; wantType?: string }
+export function BookFlowModal({ o, onClose, onBooked }: { o: FlowOpts; onClose: () => void; onBooked?: () => void }) {
   const { ref, me, toast, log, doc } = useApp(); const inv = useInvalidate();
   const isS = o.kind === 'session';
   const [person, setPerson] = useState<Person | null>(null); const [showNew, setShowNew] = useState<string | null>(null);
   const [pkgId, setPkgId] = useState(o.packageId || ''); const [pkgs, setPkgs] = useState<(Pkg & { used: number })[]>([]); const [create, setCreate] = useState(false);
   const [branch, setBranch] = useState(o.branchId || (ref.branches.length === 1 ? ref.branches[0].id : ''));
-  const [docId, setDocId] = useState(o.docId || ''); const [svc, setSvc] = useState(o.serviceId || '');
+  const [docId, setDocId] = useState(o.docId || ''); const [svc, setSvc] = useState(o.serviceId || (o.kind === 'appt' && o.wantType ? ref.services.find(s => s.active && s.type === 'Visit' && visitType(s) === o.wantType)?.id || '' : ''));
   const [room, setRoom] = useState(o.room || ''); const [date, setDate] = useState(o.date || ''); const [time, setTime] = useState(o.time || ''); const [busy, setBusy] = useState(false);
   useEffect(() => { loadPerson(o).then(p => p && setPerson(p));
     if (o.rescheduleId) supabase.from('appointments').select('*').eq('id', o.rescheduleId).single().then(({ data: a }) => { if (!a) return; if (a.branch_id) setBranch(a.branch_id); if (a.service_id) setSvc(a.service_id); else if (!isS) { const v = ref.services.find(s => s.type === 'Visit' && visitType(s) === a.type); v && setSvc(v.id); } if (a.room_id) setRoom(a.room_id); if (a.doctor_id) setDocId(a.doctor_id); if (a.package_id) setPkgId(a.package_id); }); }, []);
@@ -115,6 +115,7 @@ export function BookFlowModal({ o, onClose }: { o: FlowOpts; onClose: () => void
       const br = ref.branches.find(b => b.id === branch)?.name;
       log(o.rescheduleId ? 'Rescheduled ' + (isS ? 'session' : 'appointment') : 'Booked ' + (isS ? 'session' : 'appointment'), `${person.name} · ${service?.name} · ${date} ${time}${br ? ' · ' + br : ''}`);
       inv('appointments', 'leads', 'appointment_events', 'packages');
+      await onBooked?.();
       toast(`${person.name} booked: ${service?.name} with ${d?.name} on ${fdate(date)} at ${time}${br ? ' · ' + br : ''}`); onClose();
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   }

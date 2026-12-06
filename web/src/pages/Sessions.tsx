@@ -5,12 +5,13 @@ import { update, useInvalidate, useRows } from '../lib/db';
 import { ACTIVE } from '../lib/clinic';
 import { fdate, nf } from '../lib/format';
 import { Icon, Search, Tabs } from '../components/ui';
+import { WaitlistPanel, useWaitCount } from '../components/Waitlist';
 import { DoctorSlots } from '../components/DoctorSlots';
 import { AddServiceModal, BookModal, NewPatientModal } from '../components/modals';
 import type { Appointment, Pkg } from '../lib/types';
 
 export default function Sessions() {
-  const [tab, setTab] = useState<'board' | 'pkgs' | 'sched' | 'appr'>('board'); const [hm2, setHm2] = useState('');
+  const [tab, setTab] = useState<'board' | 'pkgs' | 'sched' | 'wait' | 'appr'>('board'); const waitN = useWaitCount('session'); const [hm2, setHm2] = useState('');
   const { ref: R0 } = useApp(); const lowStock = (R0.materials || []).filter((m: any) => +m.stock <= +m.min_stock).length;
   const { data: pkgs = [] } = useRows<Pkg>('packages', { order: [['created', false]] });
   const { data: appts = [] } = useRows<Appointment>('appointments', { select: 'id,package_id,status,date' });
@@ -19,10 +20,11 @@ export default function Sessions() {
   const toSched = sessions.filter(p => p.status === 'Active' && !appts.some(a => a.package_id === p.id && ACTIVE.includes(a.status)) && appts.filter(a => a.package_id === p.id && a.status === 'Done').length < p.session_count);
   const appr = pkgs.filter(p => p.approval === 'Pending');
   return <div>
-    <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={[['board', 'By doctor'], ['pkgs', 'Packages', sessions.length], ['sched', 'To schedule', toSched.length], ['appr', 'Approvals', appr.length]]} /><div className="row" style={{ gap: 8 }}><Link className="btn" to="/materials">Materials & stock{lowStock > 0 && <span className="tcount warn" style={{ marginLeft: 6 }}>{lowStock}</span>}</Link><button className="btn" onClick={() => setHm2('new')}><Icon n="file" />New patient</button><button className="btn" onClick={() => setHm2('svc')}><Icon n="plus" />Create sessions</button><button className="btn pri" onClick={() => setHm2('book')}><Icon n="calendar" />Book session</button></div></div>
+    <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={[['board', 'By doctor'], ['pkgs', 'Packages', sessions.length], ['sched', 'To schedule', toSched.length], ['wait', 'Waiting list', waitN], ['appr', 'Approvals', appr.length]]} /><div className="row" style={{ gap: 8 }}><Link className="btn" to="/materials">Materials & stock{lowStock > 0 && <span className="tcount warn" style={{ marginLeft: 6 }}>{lowStock}</span>}</Link><button className="btn" onClick={() => setHm2('new')}><Icon n="file" />New patient</button><button className="btn" onClick={() => setHm2('svc')}><Icon n="plus" />Create sessions</button><button className="btn pri" onClick={() => setHm2('book')}><Icon n="calendar" />Book session</button></div></div>
     {hm2 === 'new' && <NewPatientModal onClose={() => setHm2('')} />}{hm2 === 'svc' && <AddServiceModal type="Session" onClose={() => setHm2('')} />}{hm2 === 'book' && <BookModal o={{ type: 'Session' }} onClose={() => setHm2('')} />}
     {tab === 'board' && <DoctorSlots defKind="session" lock noAdd />}
-    {tab !== 'board' && <PkgList rows={tab === 'pkgs' ? sessions : tab === 'sched' ? toSched : appr} appts={appts} pats={pats} approvals={tab === 'appr'} />}
+    {tab === 'wait' && <WaitlistPanel kind="session" />}
+    {tab !== 'board' && tab !== 'wait' && <PkgList rows={tab === 'pkgs' ? sessions : tab === 'sched' ? toSched : appr} appts={appts} pats={pats} approvals={tab === 'appr'} />}
   </div>;
 }
 export function PkgList({ rows, appts, pats, approvals, kind = 'Session' }: { rows: Pkg[]; appts: Appointment[]; pats: any[]; approvals?: boolean; kind?: 'Session' | 'Surgery' }) {

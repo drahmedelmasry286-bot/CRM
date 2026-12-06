@@ -4,6 +4,7 @@ import { insert, update, useInvalidate, useRows } from '../lib/db';
 import { addDays, fdate, hm, today } from '../lib/format';
 import { ApptPill, Search, Tabs } from '../components/ui';
 import { DoctorSlots } from '../components/DoctorSlots';
+import { WaitlistPanel, useWaitCount } from '../components/Waitlist';
 import { ApptModal, BookModal } from '../components/modals';
 import type { Appointment } from '../lib/types';
 import { kindOfType } from '../lib/clinic';
@@ -11,14 +12,14 @@ const isAppt = (a: { type?: string | null }) => kindOfType(a.type) === 'appt';
 
 export default function Appointments() {
   const [tab, setTab] = useState<'board' | 'list' | 'month' | 'wait' | 'req'>('board');
-  const { data: wl = [] } = useRows('waitlist', { filters: [['status', 'eq', 'Waiting']] });
+  const waitN = useWaitCount('appt');
   const { data: rq = [] } = useRows('booking_requests', { filters: [['status', 'eq', 'Pending']] });
   return <div>
-    <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={[['board', 'By doctor'], ['list', 'All appointments'], ['month', 'Month'], ['wait', 'Waiting list', wl.length], ['req', 'Booking requests', rq.length]]} /></div>
+    <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={[['board', 'By doctor'], ['list', 'All appointments'], ['month', 'Month'], ['wait', 'Waiting list', waitN], ['req', 'Booking requests', rq.length]]} /></div>
     {tab === 'board' && <DoctorSlots defKind="appt" lock />}
     {tab === 'list' && <AllList />}
     {tab === 'month' && <Month />}
-    {tab === 'wait' && <Waitlist rows={wl} />}
+    {tab === 'wait' && <WaitlistPanel kind="appt" />}
     {tab === 'req' && <Requests rows={rq} />}
   </div>;
 }
@@ -36,14 +37,6 @@ function AllList() {
       {!L.length && <tr><td colSpan={6}><div className="empty">No appointments</div></td></tr>}</tbody></table></div></div>
     {open && <ApptModal id={open} onClose={() => setOpen(null)} />}
   </div>;
-}
-function Waitlist({ rows }: { rows: any[] }) {
-  const { doc, toast } = useApp(); const inv = useInvalidate(); const [book, setBook] = useState<any>(null);
-  return <div className="card flush"><div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Patient</th><th>Wants</th><th>Doctor</th><th>Priority</th><th>Note</th><th /></tr></thead><tbody>
-    {rows.map(w => <tr key={w.id}><td><b>{w.name}</b><div className="small muted">{w.phone}</div></td><td>{w.type} · {w.pref}<div className="small muted">from {fdate(w.from_date)}</div></td><td className="small">{doc(w.doctor_id).name}</td><td><span className={'pill ' + (w.priority === 'High' ? 'p-bad' : '')}>{w.priority}</span></td><td className="small muted">{w.note}</td>
-      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}><button className="btn sm pri" onClick={() => setBook(w)}>Book</button> <button className="btn sm" onClick={async () => { await update('waitlist', w.id, { status: 'Removed' }); inv('waitlist'); toast('Removed'); }}>Remove</button></td></tr>)}
-    {!rows.length && <tr><td colSpan={6}><div className="empty">Nobody is waiting</div></td></tr>}</tbody></table></div>
-    {book && <BookModal o={{ patientId: book.patient_id, docId: book.doctor_id, type: book.type }} onClose={async () => { await update('waitlist', book.id, { status: 'Booked' }); inv('waitlist'); setBook(null); }} />}</div>;
 }
 function Requests({ rows }: { rows: any[] }) {
   const { doc, me, toast } = useApp(); const inv = useInvalidate();

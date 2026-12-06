@@ -35,10 +35,10 @@ export function PersonPicker({ value, onChange, allowLeads = true, onNew }: { va
 
 /* ---------- booking ---------- */
 export interface BookOpts { patientId?: string; leadId?: string; docId?: string; date?: string; time?: string; type?: string; room?: string; packageId?: string; rescheduleId?: string; spec?: string }
-export function BookModal({ o, onClose }: { o: BookOpts; onClose: () => void }) {
+export function BookModal({ o, onClose, onBooked }: { o: BookOpts; onClose: () => void; onBooked?: () => void }) {
   if (o.type === 'Surgery') return <SurgeryModal patientId={o.patientId} rescheduleId={o.rescheduleId} packageId={o.packageId} onClose={onClose} />;
   const kind = o.type === 'Session' || o.type === 'InBody' || o.packageId ? 'session' : 'appt';
-  return <BookFlowModal o={{ kind, patientId: o.patientId, leadId: o.leadId, docId: o.docId, date: o.date, time: o.time, room: o.room, packageId: o.packageId, rescheduleId: o.rescheduleId }} onClose={onClose} />;
+  return <BookFlowModal o={{ kind, patientId: o.patientId, leadId: o.leadId, docId: o.docId, date: o.date, time: o.time, room: o.room, packageId: o.packageId, rescheduleId: o.rescheduleId, wantType: o.type }} onClose={onClose} onBooked={onBooked} />;
 }
 
 /* ---------- appointment details & status ---------- */
