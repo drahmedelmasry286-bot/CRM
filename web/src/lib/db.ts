@@ -3,7 +3,7 @@ import { supabase } from './supabase';
 
 export const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 } } });
 
-type Filter = [string, 'eq'|'neq'|'gt'|'gte'|'lt'|'lte'|'in'|'ilike'|'is', any];
+export type Filter = [string, 'eq'|'neq'|'gt'|'gte'|'lt'|'lte'|'in'|'ilike'|'is', any];
 export interface Q { select?: string; filters?: Filter[]; order?: [string, boolean?][]; limit?: number; or?: string }
 
 export async function fetchRows<T = any>(table: string, q: Q = {}): Promise<T[]> {

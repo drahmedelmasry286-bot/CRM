@@ -1554,3 +1554,46 @@ table:not(.ptable) tbody tr:hover td:first-child{box-shadow:inset 3px 0 0 var(--
 /* inputs written without a type attribute get the same look as text inputs */
 input:not([type]){border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 11px;width:100%}
 .pf input:not([type]){border:1.5px solid #d4dbe9;border-radius:12px;padding:12px 14px;background:#fbfcfe}
+/* ===== booking flows ===== */
+.bk-step{padding:4px 0 14px;border-bottom:1px dashed var(--line);margin-bottom:12px}
+.bk-step:last-child{border-bottom:0;margin-bottom:0}
+.bk-step .as-step{margin:4px 0 10px}
+.bk-step .bkinfo{margin-inline-start:auto;font-style:normal;font-weight:600;color:#1e2a5a;background:#eef1f8;border-radius:999px;padding:3px 10px;font-size:12px}
+.bk-chips{display:flex;flex-wrap:wrap;gap:8px}
+.bk-chips button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:150px;max-width:260px;text-align:start;border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:10px 14px;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
+.bk-chips button b{font-size:13.5px;color:#1e2a5a}.bk-chips button span{font-size:11.5px;color:var(--muted)}
+.bk-chips button:hover:not(:disabled){border-color:#9fb0dd;background:#f7f9ff}
+.bk-chips button.on{border-color:var(--ind);background:#eef0ff;box-shadow:0 0 0 3px rgba(91,91,214,.14)}
+.bk-chips button.on b{color:var(--ind)}
+.bk-chips button:disabled{opacity:.45;cursor:not-allowed}
+.bk-empty{padding:10px 12px;border-radius:10px;background:#f6f7fb;color:var(--muted);font-size:13px}
+.bk-fixed{padding:10px 14px;border-radius:10px;background:#f6f7fb;font-weight:600;color:#1e2a5a}
+.bk-done{text-align:center;padding:10px 6px}.bk-done p{line-height:1.6;color:#3a4566}
+.bk-choose{display:grid;gap:10px}
+.bk-choose button{display:grid;grid-template-columns:40px 1fr;grid-template-rows:auto auto;column-gap:12px;align-items:center;text-align:start;border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:14px 16px;cursor:pointer}
+.bk-choose button svg{grid-row:1/3;width:40px;height:40px;padding:9px;border-radius:12px;background:#eef0ff;color:var(--ind)}
+.bk-choose button b{color:#1e2a5a}.bk-choose button span{font-size:12.5px;color:var(--muted)}
+.bk-choose button:hover{border-color:var(--ind);background:#f7f8ff}
+.br-filter{display:flex;gap:6px;align-items:center}
+.br-filter select{width:auto;min-width:140px}
+/* patient picker search */
+.ppick{display:flex;gap:8px;align-items:center}
+.ppick-s{flex:1;display:flex;align-items:center;gap:10px;height:48px;padding:0 14px;background:#fff;border:1.5px solid #d6dcea;border-radius:14px;cursor:text;transition:border-color .15s,box-shadow .15s}
+.ppick-s:focus-within{border-color:var(--ind);box-shadow:0 0 0 4px rgba(91,91,214,.13)}
+.ppick-s svg{color:#8a93ad;flex:none}.ppick-s:focus-within svg{color:var(--ind)}
+.ppick-s input{flex:1;min-width:0;border:0!important;outline:none!important;box-shadow:none!important;background:none!important;padding:0!important;height:100%;font:inherit;font-size:14.5px;color:var(--ink)}
+.ppick-s input::-webkit-search-cancel-button{display:none}
+.ppick-x{border:0;background:#eef0f6;color:#6a7390;width:24px;height:24px;border-radius:50%;cursor:pointer;font-size:16px;line-height:1;flex:none}
+.ppick .btn{height:48px;border-radius:14px}
+.ppick-h{margin:12px 2px 6px;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.ppick-list{margin-top:8px;display:flex;flex-direction:column;border:1px solid #e3e7f1;border-radius:14px;overflow:hidden;background:#fff}
+.ppick-list:empty{display:none}
+.ppick-list .pkrow{border:0;border-radius:0;border-bottom:1px solid #eef0f6;padding:10px 14px;width:100%}
+.ppick-list .pkrow:last-child{border-bottom:0}
+.ppick-list .pkrow:hover{background:#f4f6ff}
+.ppick-list .pkrow>div{flex:1;min-width:0;display:flex;flex-direction:column}
+.ppick-list .pkrow b{color:#1e2a5a}.ppick-list .pkrow span{font-size:12px;color:var(--muted)}
+.pk-go{font-style:normal;color:#a3abc2;font-size:20px}
+.ppick-none{padding:14px;color:var(--muted);font-size:13.5px}
+/* any search box without its own style */
+input[type=search]{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 11px;width:100%}

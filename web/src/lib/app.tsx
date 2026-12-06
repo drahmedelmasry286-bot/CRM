@@ -2,10 +2,10 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { fetchRows, audit } from './db';
-import type { Doctor, Room, Specialty, Service, Staff, LabTest, Role } from './types';
+import type { Doctor, Room, Specialty, Service, Staff, LabTest, Role, Branch, Hospital } from './types';
 import { permsFor } from './perms';
 
-export interface Ref { doctors: Doctor[]; rooms: Room[]; specs: Specialty[]; services: Service[]; staff: Staff[]; labTests: LabTest[]; meds: any[]; methods: { name: string; enabled: boolean }[]; materials: any[]; settings: Record<string, any> }
+export interface Ref { doctors: Doctor[]; rooms: Room[]; specs: Specialty[]; services: Service[]; staff: Staff[]; labTests: LabTest[]; meds: any[]; methods: { name: string; enabled: boolean }[]; materials: any[]; settings: Record<string, any>; branches: Branch[]; hospitals: Hospital[] }
 interface Ctx {
   session: Session | null; me: Staff | null; ready: boolean; ref: Ref; reloadRef: () => Promise<void>;
   can: (page: string) => boolean; cap: (k: string) => boolean; money: boolean; clinical: boolean; clinicalWrite: boolean; role: Role | null;
@@ -13,7 +13,7 @@ interface Ctx {
   lang: string; setLang: (l: string) => void;
   log: (action: string, target: string) => void; toast: (msg: string, kind?: 'ok' | 'err') => void; signOut: () => Promise<void>;
 }
-const empty: Ref = { doctors: [], rooms: [], specs: [], services: [], staff: [], labTests: [], meds: [], methods: [], materials: [], settings: {} };
+const empty: Ref = { doctors: [], rooms: [], specs: [], services: [], staff: [], labTests: [], meds: [], methods: [], materials: [], settings: {}, branches: [], hospitals: [] };
 const C = createContext<Ctx>(null as any);
 export const useApp = () => useContext(C);
 
@@ -30,7 +30,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const [doctors, rooms, specs, services, staff, labTests, meds, methods, materials, settingsRows] = await Promise.all([
       fetchRows<Doctor>('doctors', { order: [['name']] }), fetchRows<Room>('rooms', { order: [['name']] }), fetchRows<Specialty>('specialties'), fetchRows<Service>('services', { order: [['name']] }),
       fetchRows<Staff>('staff', { order: [['name']] }), fetchRows<LabTest>('lab_tests', { order: [['sort']] }), fetchRows('meds_catalog', { order: [['name']] }), fetchRows('payment_methods'), fetchRows('materials', { order: [['name']] }), fetchRows<{ key: string; value: any }>('settings')]);
-    setRef({ doctors, rooms, specs, services, staff, labTests, meds, methods, materials, settings: Object.fromEntries(settingsRows.map(s => [s.key, s.value])) });
+    const [branches, hospitals] = await Promise.all([fetchRows<Branch>('branches', { order: [['sort'], ['name']] }).catch(() => [] as Branch[]), fetchRows<Hospital>('hospitals', { order: [['name']] }).catch(() => [] as Hospital[])]);
+    setRef({ doctors, rooms, specs, services, staff, labTests, meds, methods, materials, settings: Object.fromEntries(settingsRows.map(s => [s.key, s.value])), branches, hospitals });
   };
   const load = async (s: Session | null) => {
     setSession(s);

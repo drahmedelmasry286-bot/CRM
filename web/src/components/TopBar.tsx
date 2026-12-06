@@ -16,7 +16,8 @@ export function useQuickActions(open: (m: string) => void): QA[] {
   if (can('leads') && role !== 'marketing') a.push({ label: 'New lead', ic: 'leads', run: () => nav('/leads?new=1') });
   if (['admin', 'subadmin', 'reception', 'doctor', 'drassist'].includes(role || '')) a.push({ label: 'New patient file', ic: 'patients', run: () => open('patient') });
   if (can('calendar') && !['doctor', 'drassist'].includes(role || '')) a.push({ label: 'Book appointment', ic: 'calendar', run: () => open('book') });
-  if (can('sessions') && role !== 'accountant') a.push({ label: 'Session or surgery', ic: 'sessions', run: () => open('service') });
+  if (can('sessions') && role !== 'accountant') { a.push({ label: 'Create sessions', ic: 'sessions', run: () => open('csess') }); a.push({ label: 'Book a session', ic: 'calendar', run: () => open('bsess') }); }
+  if (can('surgeries') && role !== 'accountant') a.push({ label: 'Create surgery', ic: 'sessions', run: () => open('surg') });
   if (money && ['admin', 'subadmin', 'reception', 'accountant'].includes(role || '')) a.push({ label: 'Record payment', ic: 'money', run: () => open('pay') });
   if (can('forms')) a.push({ label: 'Patient form link', ic: 'note', run: () => nav('/form-submissions?send=1') });
   if (can('accounting')) a.push({ label: 'Expense', ic: 'accounting', run: () => nav('/accounting?new=expense') });
@@ -45,6 +46,9 @@ export function TopActions() {
     {modal === 'book' && <BookModal o={{}} onClose={() => setModal('')} />}
     {modal === 'patient' && <NewPatientModal onClose={() => setModal('')} />}
     {modal === 'service' && <AddServiceModal onClose={() => setModal('')} />}
+    {modal === 'csess' && <AddServiceModal type="Session" onClose={() => setModal('')} />}
+    {modal === 'bsess' && <BookModal o={{ type: 'Session' }} onClose={() => setModal('')} />}
+    {modal === 'surg' && <AddServiceModal type="Surgery" onClose={() => setModal('')} />}
     {modal === 'pay' && <PayModal onClose={() => setModal('')} />}
   </>;
 }
