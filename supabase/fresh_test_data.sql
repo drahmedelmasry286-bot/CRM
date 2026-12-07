@@ -10,12 +10,14 @@ begin;
 create or replace function pg_temp.td() returns date language sql stable as $$ select (now() at time zone 'Africa/Cairo')::date $$;
 
 -- ---------- 1. wipe ----------
-truncate table appointment_events, material_use, appointments, waitlist, tasks,
-  payments, refunds, discounts, installments, packages, invoices,
-  inbody, measurements, lab_results, prescriptions, preop_assessments, postop_visits, doctor_notes, attachments,
-  form_submissions, booking_requests, lead_events, lead_calls, lead_callbacks,
-  expenses, deposits, day_closings, wa_log, audit_log, notifications, action_state, doctor_delays, doctor_blocks
-  restart identity cascade;
+do $$ declare t text; begin
+  -- empty every data table that exists (some only exist after later migrations)
+  foreach t in array array['appointment_events','material_use','appointments','waitlist','tasks','payments','refunds','discounts','installments','packages','invoices',
+    'inbody','measurements','lab_results','prescriptions','preop_assessments','postop_visits','doctor_notes','attachments','form_submissions','booking_requests',
+    'lead_events','lead_calls','lead_callbacks','expenses','deposits','day_closings','wa_log','audit_log','notifications','action_state','doctor_delays','doctor_blocks'] loop
+    if to_regclass('public.' || t) is not null then execute format('truncate table %I restart identity cascade', t); end if;
+  end loop;
+end $$;
 update leads set patient_id = null;
 delete from patients;
 delete from leads;
