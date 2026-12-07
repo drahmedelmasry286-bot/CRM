@@ -1,9 +1,9 @@
 export type Role = 'admin'|'subadmin'|'doctor'|'drassist'|'nurse'|'nurseassist'|'reception'|'agent'|'supervisor'|'accountant'|'marketing'|'forms';
 export interface Staff { id: string; name: string; role: Role; email: string|null; phone: string|null; doctor_id: string|null; active: boolean; auth_user_id: string|null; shift_from?: string|null; shift_to?: string|null; departments?: string[] }
-export interface Doctor { id: string; name: string; specs: string[]; start_hour: number; end_hour: number; week: Record<string, [number, number] | null>; schedule?: Schedule | null; active: boolean; branches?: string[] }
+export interface Doctor { id: string; name: string; specs: string[]; start_hour: number; end_hour: number; week: Record<string, [number, number] | null>; schedule?: Schedule | null; active: boolean; branches?: string[]; services?: string[] }
 export interface KindSched { slot: number; days: Record<string, [number, number] | null> }
 export type Schedule = Partial<Record<'appt' | 'session' | 'surgery', KindSched>>;
-export interface Room { id: string; name: string; type: string; doctor_id: string|null; branch_id?: string|null; services?: string[] }
+export interface Room { id: string; name: string; type: string; doctor_id: string|null; branch_id?: string|null; services?: string[]; doctors?: string[] }
 export interface Branch { id: string; name: string; address?: string|null; phone?: string|null; active: boolean; sort?: number|null }
 export interface Hospital { id: string; name: string; address?: string|null; active: boolean }
 export interface Specialty { id: string; name: string; slot_minutes: number }

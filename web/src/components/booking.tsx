@@ -16,8 +16,12 @@ import { NewPatientModal, PersonPicker, type Person } from './modals';
 const DEAD = ['Cancelled', 'Rescheduled', 'No-show'];
 const HORIZON = 21;
 export const docsAt = (ref: Ref, branchId: string) => ref.doctors.filter(d => d.active && (!branchId || !d.branches?.length || d.branches.includes(branchId)));
-export const roomsFor = (ref: Ref, branchId: string, serviceId: string) => {
-  const inBranch = ref.rooms.filter(r => r.type !== 'Surgery' && (!ref.branches.length || !branchId || r.branch_id === branchId));
+/** Does this doctor do this service? Uses the doctor's own service list, or their departments when none is set. */
+export const does = (d: Doctor, s?: Service) => !s || (d.services?.length ? d.services.includes(s.id) : (!s.spec || d.specs.includes(s.spec)));
+export const roomsFor = (ref: Ref, branchId: string, serviceId: string, docId?: string) => {
+  const inBranch0 = ref.rooms.filter(r => r.type !== 'Surgery' && (!ref.branches.length || !branchId || r.branch_id === branchId));
+  const mine = inBranch0.filter(r => docId && (r.doctors || []).includes(docId));
+  const inBranch = mine.length ? mine : inBranch0.filter(r => !(r.doctors || []).length || !docId);
   const exact = inBranch.filter(r => (r.services || []).includes(serviceId));
   return exact.length ? exact : inBranch.filter(r => !(r.services || []).length);
 };
@@ -91,11 +95,13 @@ export function BookFlowModal({ o, onClose, onBooked }: { o: FlowOpts; onClose: 
   const pkg = pkgs.find(p => p.id === pkgId);
   useEffect(() => { if (isS && pkg) { setSvc(pkg.service_id || ''); if (pkg.doctor_id && !o.docId) setDocId(pkg.doctor_id); } }, [pkgId, pkgs.length]);
 
-  const services = ref.services.filter(s => s.active && (isS ? s.type !== 'Surgery' && s.type !== 'Visit' : s.type === 'Visit'));
+  const d0 = docId ? ref.doctors.find(x => x.id === docId) : undefined;
+  const services = ref.services.filter(s => s.active && (isS ? s.type !== 'Surgery' && s.type !== 'Visit' : s.type === 'Visit') && (!d0 || isS || does(d0, s)));
   const service = ref.services.find(s => s.id === svc);
-  const doctors = docsAt(ref, branch).filter(d => !service?.spec || d.specs.includes(service.spec));
+  const doctors = docsAt(ref, branch).filter(d => !isS || does(d, service));
   useEffect(() => { if (docId && !doctors.some(d => d.id === docId)) setDocId(''); if (!docId && doctors.length === 1) setDocId(doctors[0].id); }, [branch, svc]);
-  const rooms = svc && (branch || !ref.branches.length) ? roomsFor(ref, branch, svc) : [];
+  const rooms = svc && (branch || !ref.branches.length) ? roomsFor(ref, branch, svc, docId) : [];
+  useEffect(() => { if (!isS && svc && d0 && !does(d0, ref.services.find(x => x.id === svc))) setSvc(''); }, [docId]);
   useEffect(() => { if (!rooms.some(r => r.id === room)) setRoom(rooms.length === 1 ? rooms[0].id : (rooms.find(r => r.doctor_id === docId) || rooms[0])?.id || ''); }, [branch, svc, docId]);
   const d = docId ? doc(docId) : undefined;
   const ready = !!(person && (!isS || pkg) && (branch || !ref.branches.length) && docId && svc && (room || !rooms.length));
@@ -177,7 +183,9 @@ export function CreateSessionsModal({ patientId, onClose, onBook }: { patientId?
   useEffect(() => { setCount(String(s?.session_count || 1)); setPrice(''); }, [sid]);
   const n = Math.max(1, Math.min(100, Math.round(+count || 1)));
   const total = price !== '' ? +price : Math.round(per * n);
-  const docs = ref.doctors.filter(d => d.active && (!s?.spec || d.specs.includes(s.spec)));
+  const docs = ref.doctors.filter(d => d.active && list.some(x => does(d, x)));
+  const dd = docId ? ref.doctors.find(x => x.id === docId) : undefined; const mineList = list.filter(x => !dd || does(dd, x));
+  useEffect(() => { if (!mineList.some(x => x.id === sid)) setSid(mineList[0]?.id || ''); }, [docId]);
   async function save() {
     if (!person || person.kind !== 'patient') return toast('Choose a patient with a file', 'err'); if (!s) return toast('Choose the session type', 'err');
     setBusy(true);
@@ -195,12 +203,12 @@ export function CreateSessionsModal({ patientId, onClose, onBook }: { patientId?
   return <Modal wide title="Create sessions" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={save}>Create {n} session{n > 1 ? 's' : ''} · {money(total)}</button></>}>
     <p className="small muted" style={{ marginTop: 0 }}>Creates the sessions and adds their price to the patient's account. Each session is booked later, one by one.</p>
     <Step n={1} t="Patient" done={person?.name}><PersonPicker value={person} onChange={setPerson} allowLeads={false} /></Step>
-    <Step n={2} t="Session type" done={s?.name}><Chips value={sid} onChange={setSid} items={list.map(x => ({ id: x.id, name: x.name, sub: `${nf(x.price)} EGP${x.session_count > 1 ? ` · ${x.session_count} sessions` : ''}` }))} empty="No session services. Add them in Settings › Sessions, surgeries & prices." /></Step>
-    <Step n={3} t="Number & price">
+    <Step n={2} t="Doctor" done={dd?.name || 'Any doctor'}><Chips value={docId || '_any'} onChange={x => setDocId(x === '_any' ? '' : x)} items={[{ id: '_any', name: 'Any doctor', sub: 'all session types' }, ...docs.map(x => ({ id: x.id, name: x.name, sub: list.filter(y => does(x, y)).length + ' session types' }))]} /></Step>
+    <Step n={3} t="Session type" done={s?.name}><Chips value={sid} onChange={setSid} items={mineList.map(x => ({ id: x.id, name: x.name, sub: `${nf(x.price)} EGP${x.session_count > 1 ? ` · ${x.session_count} sessions` : ''}` }))} empty="No session services. Add them in Settings › Sessions, surgeries & prices." /></Step>
+    <Step n={4} t="Number & price">
       <div className="grid2">
         <Field label="Number of sessions"><input type="number" min={1} max={100} value={count} onChange={e => { setCount(e.target.value); setPrice(''); }} /></Field>
         <Field label="Total price (EGP)" hint={per ? `${nf(Math.round(per))} EGP per session` : undefined}><input type="number" value={price !== '' ? price : String(total)} onChange={e => setPrice(e.target.value)} /></Field>
-        <Field label="Doctor (optional)"><select value={docId} onChange={e => setDocId(e.target.value)}><option value="">Any doctor</option>{docs.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
       </div>
     </Step>
   </Modal>;
@@ -221,7 +229,7 @@ export function SurgeryModal({ patientId, rescheduleId, packageId, onClose }: { 
     else if (patientId) { const p = await loadPerson({ patientId }); p && setPerson(p); }
   })(); }, []);
   const fixed = !!(rescheduleId || packageId);
-  const docs = ref.doctors.filter(d => d.active && (!s?.spec || d.specs.includes(s.spec)));
+  const docs = ref.doctors.filter(d => d.active && does(d, s));
   useEffect(() => { if (!fixed && docId && !docs.some(d => d.id === docId)) setDocId(''); if (!docId && docs.length === 1) setDocId(docs[0].id); }, [sid]);
   const d = docId ? doc(docId) : undefined;
   const ready = !!(person && (fixed || s) && docId);

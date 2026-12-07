@@ -6,6 +6,7 @@ import { insert, update, useInvalidate, useRows } from '../lib/db';
 import { fdate, today } from '../lib/format';
 import { passed, slotFree, wantsExact } from '../lib/waitlist';
 import { Field, Icon, Modal } from './ui';
+import { does } from './booking';
 import { BookModal, NewPatientModal, PersonPicker, type Person } from './modals';
 
 type Kind = 'appt' | 'session';
@@ -42,7 +43,7 @@ function AddWaitModal({ kind, onClose }: { kind: Kind; onClose: () => void }) {
   const [sid, setSid] = useState(svcs[0]?.id || ''); const s = ref.services.find(x => x.id === sid);
   const [docId, setDocId] = useState(''); const [pref, setPref] = useState('Any time'); const [from, setFrom] = useState(today());
   const [prio, setPrio] = useState('Normal'); const [note, setNote] = useState(''); const [busy, setBusy] = useState(false);
-  const docs = ref.doctors.filter(d => d.active && (!s?.spec || d.specs.includes(s.spec)));
+  const docs = ref.doctors.filter(d => d.active && does(d, s));
   async function save() {
     if (!person) return toast('Choose the patient', 'err'); if (!s) return toast('Choose what they want', 'err');
     setBusy(true);
