@@ -1,0 +1,41 @@
+// Patient account, like a bank statement.
+//  debit  = charges (invoices) and refunds (money given back)
+//  credit = payments and approved discounts
+//  balance > 0: the patient owes the clinic · balance < 0: the patient is in credit
+import { insert, newId } from './db';
+import { kindOfType } from './clinic';
+import { fdate, today } from './format';
+import type { Ref } from './app';
+import type { Appointment } from './types';
+
+export type EntryKind = 'charge' | 'payment' | 'discount' | 'refund';
+export interface Entry { id: string; date: string; at: string; kind: EntryKind; text: string; sub?: string; debit: number; credit: number; status?: string; counts: boolean; bal?: number; raw: any }
+
+export function statement(invs: any[], pays: any[], discs: any[], refs: any[]): Entry[] {
+  const E: Entry[] = [
+    ...invs.map(i => ({ id: i.id, date: i.date, at: i.created_at || i.date, kind: 'charge' as const, text: i.item, sub: i.id, debit: +i.price, credit: 0, counts: true, raw: i })),
+    ...pays.map(p => ({ id: p.id, date: p.date, at: p.created_at || p.date, kind: 'payment' as const, text: 'Payment' + (p.method ? ' · ' + p.method : ''), sub: [p.ref, p.by_name].filter(Boolean).join(' · '), debit: 0, credit: +p.amount, counts: true, raw: p })),
+    ...discs.map(d => ({ id: d.id, date: d.date, at: d.created_at || d.date, kind: 'discount' as const, text: 'Discount' + (d.reason ? ' · ' + d.reason : ''), sub: d.by_name || '', debit: 0, credit: +d.amount, status: d.status, counts: d.status === 'Approved', raw: d })),
+    ...refs.map(r => ({ id: r.id, date: r.date, at: r.created_at || r.date, kind: 'refund' as const, text: 'Refund' + (r.reason ? ' · ' + r.reason : ''), sub: [r.method, r.by_name].filter(Boolean).join(' · '), debit: +r.amount, credit: 0, counts: true, raw: r })),
+  ].sort((a, b) => a.date.localeCompare(b.date) || String(a.at).localeCompare(String(b.at)) || (a.kind === 'charge' ? -1 : 1));
+  let bal = 0; E.forEach(e => { if (e.counts) bal += e.debit - e.credit; e.bal = bal; });
+  return E;
+}
+export function totals(E: Entry[]) {
+  const c = (k: EntryKind) => E.filter(e => e.kind === k && e.counts).reduce((s, e) => s + e.debit + e.credit, 0);
+  const charges = c('charge'), paid = c('payment'), disc = c('discount'), refunded = c('refund');
+  const pending = E.filter(e => e.kind === 'discount' && e.status === 'Pending').reduce((s, e) => s + e.credit, 0);
+  return { charges, paid, disc, refunded, pending, balance: charges - paid - disc + refunded };
+}
+export const balLabel = (b: number): [string, string] => b > 0.5 ? ['Owes', 'p-bad'] : b < -0.5 ? ['In credit', 'p-good'] : ['Settled', 'p-good'];
+
+/** Consultation / follow-up is charged once, when the patient attends. Surgeries and sessions are charged when created. */
+export async function chargeVisit(a: Appointment, ref: Ref): Promise<boolean> {
+  if (!a.patient_id || kindOfType(a.type) !== 'appt') return false;
+  const s = ref.services.find(x => x.id === a.service_id) || ref.services.find(x => x.active && x.type === 'Visit' && (/follow/i.test(x.name) ? 'Follow-up' : 'Consultation') === a.type);
+  if (!s || !(+s.price > 0)) return false;
+  try {
+    await insert('invoices', { id: newId('INV'), patient_id: a.patient_id, item: `${s.name} · ${fdate(a.date)}`, doctor_id: a.doctor_id, price: s.price, discount: 0, discount_status: 'None', date: today(), appointment_id: a.id });
+    return true;
+  } catch { return false; } // already charged (one charge per appointment) or no permission
+}

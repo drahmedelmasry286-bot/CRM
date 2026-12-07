@@ -35,7 +35,8 @@ export default function Dashboard() {
   const { data: payments = [] } = useRows<any>('payments', { select: 'id,invoice_id,date,amount,method' }, moneyOk);
   const { data: refunds = [] } = useRows<any>('refunds', { select: 'id,date,amount' }, moneyOk);
   const { data: expenses = [] } = useRows<any>('expenses', { select: 'id,date,amount' }, moneyOk);
-  const { data: balances = [] } = useRows<any>('invoice_balances', { select: 'id,patient_id,doctor_id,date,balance' }, moneyOk);
+  const { data: accts = [] } = useRows<any>('patient_accounts', { select: 'patient_id,balance' }, moneyOk);
+  const balances = useMemo(() => accts.filter((a: any) => +a.balance > 0.5).map((a: any) => { const I = invoices.filter((i: any) => i.patient_id === a.patient_id); const last = I.map((i: any) => i.date).sort().pop(); return { id: a.patient_id, patient_id: a.patient_id, doctor_id: I.find((i: any) => i.date === last)?.doctor_id || patients.find((p: any) => p.id === a.patient_id)?.doctor_id || null, date: last || today(), balance: +a.balance }; }), [accts, invoices, patients]);
   const { data: inbody = [] } = useRows<any>('inbody', { select: 'patient_id,date,weight' }, clinical);
   const { data: tasks = [] } = useRows<any>('tasks', { select: 'id,patient_id,due,status,done_at' }, can('followups') || clinical);
   const D: DashData = { leads, calls, appts, patients, packages, invoices, payments, refunds, expenses, balances, inbody, tasks };

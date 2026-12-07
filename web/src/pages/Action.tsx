@@ -7,6 +7,7 @@ import { actMine, actSort, AC_CATS, useActionItems, type ActItem } from '../lib/
 import { pctOf } from '../lib/dash';
 import { addDays, today } from '../lib/format';
 import { useUrlParam } from '../lib/urlparam';
+import { chargeVisit } from '../lib/ledger';
 import { Avatar, Icon } from '../components/ui';
 import { KpiCard } from '../components/dcharts';
 import { WaModal } from '../components/WaModal';
@@ -50,7 +51,7 @@ export default function Action() {
   async function undo(id: string) { await supabase.from('action_state').update({ done_at: null, done_by: null, snooze_until: null }).eq('id', id); inv('action_state'); }
   async function run(x: ActItem) {
     try {
-      if (x.act === 'checkin' && x.ref) { await update('appointments', x.ref, { status: 'Arrived' }); await insert('appointment_events', { appointment_id: x.ref, text: 'Checked in', by_name: me?.name }); log('Checked in', x.who); inv('appointments', 'appointment_events'); toast(x.who + ' checked in'); return; }
+      if (x.act === 'checkin' && x.ref) { await update('appointments', x.ref, { status: 'Arrived' }); { const { data: ap } = await supabase.from('appointments').select('*').eq('id', x.ref).single(); if (ap) await chargeVisit(ap, ref); } await insert('appointment_events', { appointment_id: x.ref, text: 'Checked in', by_name: me?.name }); log('Checked in', x.who); inv('appointments', 'appointment_events'); toast(x.who + ' checked in'); return; }
       if (x.act === 'sendin' && x.ref) { await update('appointments', x.ref, { status: 'With doctor' }); await insert('appointment_events', { appointment_id: x.ref, text: 'Sent in to the doctor', by_name: me?.name }); inv('appointments', 'appointment_events'); toast(x.who + ' sent in'); return; }
       if (x.act === 'confirm' && x.ref) { await update('appointments', x.ref, { status: 'Confirmed' }); await insert('appointment_events', { appointment_id: x.ref, text: 'Confirmed by WhatsApp reminder', by_name: me?.name }); await insert('wa_log', { to_name: x.who, template: 'Appointment reminder', status: 'Queued' }); log('Sent reminder', x.who); inv('appointments', 'appointment_events'); toast('Reminder sent and appointment confirmed'); return; }
       if (x.act === 'taskdone') return markDone([x.id]);

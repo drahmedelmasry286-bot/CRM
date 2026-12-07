@@ -1,113 +1,96 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useApp } from '../lib/app';
-import { insert, newId, update, useInvalidate, useRows } from '../lib/db';
-import { account, inR } from '../lib/clinic';
+import { useRows } from '../lib/db';
+import { inR } from '../lib/clinic';
 import { perRange2, PERIODS2 } from '../lib/dash';
 import { KpiCard, HBars } from '../components/dcharts';
 import { useUrlParam } from '../lib/urlparam';
-import { fdate, fdateY, kfmt, money, nf, sum, today } from '../lib/format';
-import { Field, Icon, Modal, Search, Tabs } from '../components/ui';
-import { PayModal, PersonPicker } from '../components/modals';
+import { fdate, fdateY, kfmt, money, nf, sum } from '../lib/format';
+import { Icon, Modal, Search, Tabs } from '../components/ui';
+import { ChargeModal, DecideBtns, DiscountModal, PayModal, RefundModal, Statement } from '../components/money';
+import { balLabel } from '../lib/ledger';
 
+// Payments work like a bank account per patient: charges are debits, payments and approved discounts are credits.
 export default function Payments() {
-  const { ref, doc, role, toast, log, me } = useApp(); const inv = useInvalidate(); const nav = useNavigate();
-  const [per, setPer] = useState('30d'); const [dc, setDc] = useState(''); const r = perRange2(per);
-  const [tab, setTab] = useState<'invoices' | 'payments' | 'accounts' | 'disc'>('invoices'); const [q, setQ] = useState(''); const [st, setSt] = useState(''); const [lim, setLim] = useState(20); const [m, setM] = useState<any>(null); const [mt, setMt] = useState(''); const [af, setAf] = useState('');
-  useUrlParam('tab', v => setTab(v as any));
-  const { data: pkgsA = [] } = useRows<any>('packages', { select: 'id,patient_id,invoice_id,type,session_count' });
-  const { data: apptsA = [] } = useRows<any>('appointments', { select: 'id,patient_id,package_id,status,type,date' });
-  const { data: paysAll = [] } = useRows<any>('payments', { select: 'invoice_id,amount' });
-  const { data: planAll = [] } = useRows<any>('installments', {});
-  const { data: invs = [] } = useRows<any>('invoice_balances', { order: [['date', false]] });
+  const { role, log } = useApp();
+  const [per, setPer] = useState('30d'); const r = perRange2(per);
+  const [tab, setTab] = useState<'accounts' | 'moves' | 'disc'>('accounts'); const [q, setQ] = useState(''); const [af, setAf] = useState('owe'); const [mv, setMv] = useState(''); const [lim, setLim] = useState(40);
+  const [m, setM] = useState<any>(null);
+  useUrlParam('tab', v => setTab((v === 'invoices' || v === 'payments' ? 'moves' : v) as any));
+  const { data: accs = [] } = useRows<any>('patient_accounts', {});
+  const { data: pats = [] } = useRows<any>('patients', { select: 'id,name,file_no,phone,doctor_id' });
+  const { data: invs = [] } = useRows<any>('invoices', { filters: [['date', 'gte', r.from], ['date', 'lte', r.to]], order: [['date', false]] });
   const { data: pays = [] } = useRows<any>('payments', { filters: [['date', 'gte', r.from], ['date', 'lte', r.to]], order: [['date', false]] });
   const { data: refs = [] } = useRows<any>('refunds', { order: [['date', false]] });
-  const { data: plan = [] } = useRows<any>('installments', { filters: [['paid_on', 'is', null]] });
-  const { data: pats = [] } = useRows('patients', { select: 'id,name,file_no,phone,doctor_id' });
-  const pn = (id: string) => (pats as any[]).find(p => p.id === id)?.name || '—';
-  const invR = invs.filter(i => inR(i.date, r) && (!dc || i.doctor_id === dc));
-  const invById = (id: string) => invs.find(i => i.id === id);
-  const paysR = pays.filter(p => !dc || invById(p.invoice_id)?.doctor_id === dc), refR = refs.filter(x => inR(x.date, r));
-  const ovd = plan.filter(p => p.due < today());
-  const owed = useMemo(() => { const m: Record<string, number> = {}; invs.forEach(i => { if (i.balance > 0) m[i.patient_id] = (m[i.patient_id] || 0) + i.balance; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); }, [invs]);
-  const pend = invs.filter(i => i.discount_status === 'Pending');
-  const accs = useMemo(() => [...new Set(invs.map(i => i.patient_id))].map(pid => { const P: any = (pats as any[]).find(p => p.id === pid); if (!P) return null; const I = invs.filter(i => i.patient_id === pid); const a = account(I, paysAll.filter((p: any) => I.some(i => i.id === p.invoice_id)), refs.filter((x: any) => x.patient_id === pid), pkgsA.filter((k: any) => k.patient_id === pid), apptsA.filter((x: any) => x.patient_id === pid), planAll.filter((x: any) => I.some(i => i.id === x.invoice_id)));
-    const cost = I.reduce((t, i) => t + +i.price, 0); const status: [string, string] = a.overdue.length ? ['Overdue', 'bad'] : a.dueNow > 0 ? ['Due now', 'bad'] : a.future > 0 ? ['Upcoming', 'info'] : a.credit > 0 ? ['In credit', 'good'] : ['Settled', 'good'];
-    return { P, a: { ...a, cost, after: a.net, status } }; }).filter(Boolean) as any[], [invs, pats, paysAll, refs, pkgsA, apptsA, planAll]);
-  const due = sum(accs, x => x.a.dueNow), fut = sum(accs, x => x.a.future);
+  const { data: discs = [] } = useRows<any>('discounts', { order: [['date', false]] });
+  const P = (id: string) => pats.find((p: any) => p.id === id);
+  const pn = (id: string) => P(id)?.name || '—';
+  const refR = refs.filter((x: any) => inR(x.date, r)), discR = discs.filter((x: any) => inR(x.date, r) && x.status === 'Approved');
+  const pend = discs.filter((d: any) => d.status === 'Pending');
+  const rows = useMemo(() => accs.filter((a: any) => +a.charges || +a.paid || +a.refunded || +a.discounts || +a.pending_discounts).map((a: any) => ({ a, p: P(a.patient_id) })).filter((x: any) => x.p), [accs, pats]);
+  const owing = rows.filter((x: any) => +x.a.balance > 0.5), credit = rows.filter((x: any) => +x.a.balance < -0.5);
+  const AL = rows.filter((x: any) => (af === 'all' || (af === 'owe' && +x.a.balance > 0.5) || (af === 'credit' && +x.a.balance < -0.5) || (af === 'settled' && Math.abs(+x.a.balance) <= 0.5)) && (!q || `${x.p.name} ${x.p.file_no} ${x.p.phone}`.toLowerCase().includes(q.toLowerCase()))).sort((a: any, b: any) => +b.a.balance - +a.a.balance);
+  const moves: any[] = [
+    ...invs.map((i: any) => ({ d: i.date, at: i.created_at, k: 'charge', pid: i.patient_id, text: i.item, debit: +i.price, credit: 0, by: '' })),
+    ...pays.map((p: any) => ({ d: p.date, at: p.created_at, k: 'payment', pid: p.patient_id, text: 'Payment · ' + (p.method || ''), sub: p.ref, debit: 0, credit: +p.amount, by: p.by_name, method: p.method })),
+    ...discR.map((x: any) => ({ d: x.date, at: x.created_at, k: 'discount', pid: x.patient_id, text: 'Discount · ' + (x.reason || ''), debit: 0, credit: +x.amount, by: x.by_name })),
+    ...refR.map((x: any) => ({ d: x.date, at: x.date, k: 'refund', pid: x.patient_id, text: 'Refund · ' + (x.reason || ''), debit: +x.amount, credit: 0, by: x.by_name })),
+  ].sort((a: any, b: any) => b.d.localeCompare(a.d) || String(b.at).localeCompare(String(a.at)));
+  const ML = moves.filter(x => (!mv || x.k === mv) && (!q || (pn(x.pid) + x.text).toLowerCase().includes(q.toLowerCase())));
+  const collected = sum(pays, (p: any) => +p.amount) - sum(refR, (x: any) => +x.amount);
   const byDay = <T,>(arr: T[], d: (x: T) => string) => { const out: { d: string; l: T[] }[] = []; arr.forEach(x => { const k = d(x); let g = out.find(y => y.d === k); if (!g) out.push(g = { d: k, l: [] }); g.l.push(x); }); return out; };
-  const exportCsv = () => { let rows: any[][];
-    if (tab === 'accounts') rows = [['Patient', 'File', 'Total cost', 'Discount', 'After discount', 'Paid', 'Used', 'Due now', 'Upcoming', 'Credit', 'Status'], ...accs.map(({ P, a }) => [P.name, P.file_no, a.cost, a.disc, a.after, a.paid, a.used, a.dueNow, a.future, a.credit, a.status[0]])];
-    else if (tab === 'payments') rows = [['Date', 'Receipt', 'Patient', 'Invoice', 'Service', 'Method', 'By', 'Amount'], ...paysR.map(p => [p.date, p.ref || p.id, pn(invById(p.invoice_id)?.patient_id), p.invoice_id, invById(p.invoice_id)?.item, p.method, p.by_name, p.amount])];
-    else rows = [['Date', 'Invoice', 'Patient', 'Service', 'Doctor', 'Price', 'Discount', 'Status', 'Net', 'Paid', 'Balance'], ...invR.map(i => [i.date, i.id, pn(i.patient_id), i.item, doc(i.doctor_id).name, i.price, i.discount, i.discount_status, i.net, i.paid, i.balance])];
-    const csv = '\ufeff' + rows.map(rw => rw.map(v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }).join(',')).join('\r\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `${tab}_${r.from}_${r.to}.csv`; a.click(); log('Exported', a.download); };
-  const status = (i: any) => i.discount_status === 'Pending' ? 'pending' : i.balance <= 0 ? 'paid' : i.paid > 0 ? 'part' : 'unpaid';
-  const L = invR.filter(i => (!st || status(i) === st) && (!q || (i.id + i.item + pn(i.patient_id)).toLowerCase().includes(q.toLowerCase())));
-  const decide = async (i: any, ok: boolean) => { await update('invoices', i.id, { discount_status: ok ? 'Approved' : 'Rejected' }); log(ok ? 'Approved discount' : 'Rejected discount', `${i.id} · ${nf(i.discount)}`); inv('invoices', 'invoice_balances'); toast(ok ? 'Discount approved' : 'Discount rejected'); };
-  const prows = [...paysR.map(p => ({ d: p.date, k: 'pay', ref: p.ref || p.id, pid: invById(p.invoice_id)?.patient_id, item: invById(p.invoice_id)?.item, method: p.method, by: p.by_name, amt: +p.amount, st: ['Received', 'p-good'] })), ...refR.map(x => ({ d: x.date, k: 'ref', ref: 'Refund', pid: x.patient_id, item: x.reason, method: x.method, by: x.by_name, amt: -x.amount, st: ['Refunded', 'p-bad'] })), ...plan.filter(p => p.due < today() || inR(p.due, r)).map(p => ({ d: p.due, k: 'inst', ref: `Installment ${p.k + 1}`, pid: invById(p.invoice_id)?.patient_id, item: invById(p.invoice_id)?.item, method: '—', by: '', amt: +p.amount - +p.paid_part, st: p.due < today() ? ['Overdue', 'p-bad'] : ['Installment due', 'p-warn'], inv: p.invoice_id }))].sort((a: any, b: any) => b.d.localeCompare(a.d));
-  const PL = prows.filter((x: any) => (!st || x.st[0] === st || (st === 'Installment due' && x.st[0] === 'Overdue')) && (!mt || String(x.method).startsWith(mt)) && (!q || (pn(x.pid) + x.ref).toLowerCase().includes(q.toLowerCase())));
+  const exportCsv = () => {
+    const data: any[][] = tab === 'accounts' ? [['Patient', 'File', 'Charges', 'Paid', 'Discounts', 'Refunded', 'Balance'], ...AL.map((x: any) => [x.p.name, x.p.file_no, x.a.charges, x.a.paid, x.a.discounts, x.a.refunded, x.a.balance])]
+      : [['Date', 'Patient', 'Description', 'Debit', 'Credit', 'By'], ...ML.map(x => [x.d, pn(x.pid), x.text, x.debit || '', x.credit || '', x.by || ''])];
+    const csv = '﻿' + data.map(rw => rw.map(v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }).join(',')).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `${tab}_${r.from}_${r.to}.csv`; a.click(); log('Exported', a.download);
+  };
   return <div>
-    <div className="ph-row"><div className="perbar"><select className="persel" value={per} onChange={e => setPer(e.target.value)}>{PERIODS2.filter(x => x[0] !== 'custom').map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select><select value={dc} onChange={e => setDc(e.target.value)} style={{ width: 'auto' }}><option value="">All doctors</option>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select><span className="perlbl"><Icon n="calendar" s={14} />{fdate(r.from)} – {fdate(r.to)}</span></div>
-      <div className="row" style={{ gap: 8 }}><button className="iconbtn" title="Export" aria-label="Export" onClick={exportCsv}><Icon n="file" s={16} /></button><button className="btn" onClick={() => setM({ k: 'refund' })}>Refund</button><button className="btn" onClick={() => setM({ k: 'inv' })}><Icon n="plus" />New invoice</button><button className="btn pri" onClick={() => setM({ k: 'pay' })}><Icon n="money" />Collect payment</button></div></div>
+    <div className="ph-row"><div className="perbar"><select className="persel" value={per} onChange={e => setPer(e.target.value)}>{PERIODS2.filter(x => x[0] !== 'custom').map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select><span className="perlbl"><Icon n="calendar" s={14} />{fdate(r.from)} – {fdate(r.to)}</span></div>
+      <div className="row" style={{ gap: 8 }}><button className="iconbtn" title="Export" aria-label="Export" onClick={exportCsv}><Icon n="file" s={16} /></button>
+        <button className="btn" onClick={() => setM({ k: 'refund' })}>Refund</button><button className="btn" onClick={() => setM({ k: 'charge' })}>Add charge</button><button className="btn" onClick={() => setM({ k: 'disc' })}>Discount</button>
+        <button className="btn pri" onClick={() => setM({ k: 'pay' })}><Icon n="money" />Take payment</button></div></div>
     <div className="kgrid k5">
-      <KpiCard l="Invoiced" v={kfmt(sum(invR, i => i.net))} u="EGP" s={invR.length + ' invoices'} ic="reports" onClick={() => setTab('invoices')} />
-      <KpiCard l="Collected" v={kfmt(sum(paysR, p => p.amount) - sum(refR, x => x.amount))} u="EGP" s={paysR.length + ' payments · after refunds'} ic="money" onClick={() => setTab('payments')} />
-      <KpiCard l="Due now" v={kfmt(due)} u="EGP" s={accs.filter(x => x.a.dueNow).length + ' patients · sessions already done'} ic="flag" onClick={() => { setTab('accounts'); setAf('due'); }} />
-      <KpiCard l="For upcoming sessions" v={kfmt(fut)} u="EGP" s="not due yet" ic="calendar" onClick={() => { setTab('accounts'); setAf('future'); }} />
-      <KpiCard l="Overdue installments" v={ovd.length} s={money(sum(ovd, p => p.amount - p.paid_part))} ic="clock" onClick={() => { setTab('payments'); setSt('Installment due'); }} />
+      <KpiCard l="Owed to the clinic" v={kfmt(sum(owing, (x: any) => +x.a.balance))} u="EGP" s={owing.length + ' patients owe'} ic="flag" onClick={() => { setTab('accounts'); setAf('owe'); }} />
+      <KpiCard l="Collected" v={kfmt(collected)} u="EGP" s={pays.length + ' payments · after refunds'} ic="money" onClick={() => { setTab('moves'); setMv('payment'); }} />
+      <KpiCard l="Charged" v={kfmt(sum(invs, (i: any) => +i.price))} u="EGP" s={invs.length + ' charges in this period'} ic="reports" onClick={() => { setTab('moves'); setMv('charge'); }} />
+      <KpiCard l="Patients in credit" v={kfmt(-sum(credit, (x: any) => +x.a.balance))} u="EGP" s={credit.length + ' paid ahead'} ic="check" onClick={() => { setTab('accounts'); setAf('credit'); }} />
+      <KpiCard l="Discounts to approve" v={pend.length} s={money(sum(pend, (d: any) => +d.amount))} ic="clock" onClick={() => setTab('disc')} />
     </div>
-    <div className="rs-top"><Tabs value={tab} onChange={t => { setTab(t); setSt(''); setLim(20); }} tabs={[['invoices', 'Invoices', invR.length], ['payments', 'Payments', prows.length], ['accounts', 'Patient accounts', accs.filter(x => x.a.dueNow || x.a.future).length], ['disc', 'Discount approvals', pend.length]]} /></div>
-    {tab === 'invoices' && <div className="card flush"><div className="filters" style={{ padding: '14px 16px' }}><Search value={q} onChange={setQ} placeholder="Search patient, invoice or service" /><div className="perseg">{[['', 'All'], ['unpaid', 'Unpaid'], ['part', 'Partly paid'], ['paid', 'Paid'], ['pending', 'Discount pending']].map(([k, n]) => <button key={k} className={st === k ? 'on' : ''} onClick={() => setSt(k)}>{n}</button>)}</div><div className="grow" /><span className="small muted">{L.length} invoices · {money(sum(L, i => i.net))} · {money(sum(L, i => Math.max(0, i.balance)))} left</span></div>
-      <div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Invoice</th><th>Patient</th><th>Doctor</th><th className="num">Net</th><th className="num">Paid</th><th>Status</th><th /></tr></thead><tbody>
-        {byDay(L.slice(0, lim), (i: any) => i.date).map(g => [<tr key={'d' + g.d} className="pdayh"><td colSpan={7}>{fdateY(g.d)}<span>{g.l.length} · {money(sum(g.l, (i: any) => i.net))}</span></td></tr>, ...g.l.map((i: any) => { const s = status(i); return <tr key={i.id}><td className="small"><b>{i.id}</b></td><td><a className="plink" href="#" onClick={e => { e.preventDefault(); nav(`/patients/${i.patient_id}?tab=billing`); }}>{pn(i.patient_id)}</a></td><td className="small">{doc(i.doctor_id).name}</td><td className="num"><b>{nf(i.net)}</b></td><td className="num">{nf(i.paid - i.refunded)}</td>
-          <td>{s === 'paid' ? <span className="pill p-good">Paid</span> : s === 'pending' ? <span className="pill p-warn">Discount pending</span> : s === 'part' ? <span className="pill p-info">{nf(i.balance)} left</span> : <span className="pill p-bad">Unpaid {nf(i.balance)}</span>}</td>
-          <td style={{ textAlign: 'right' }}>{i.balance > 0 && <button className="btn sm pri" onClick={() => setM({ k: 'pay', inv: i.id })}>Collect</button>}</td></tr>; })])}
-        {!L.length && <tr><td colSpan={7}><div className="empty">No invoices in this period</div></td></tr>}</tbody></table></div>
-      {L.length > lim && <div style={{ textAlign: 'center', padding: 14 }}><button className="btn" onClick={() => setLim(lim + 40)}>Show more ({L.length - lim} left)</button></div>}</div>}
-    {tab === 'payments' && <div className="paym2"><div className="card flush"><div className="filters" style={{ padding: '14px 16px' }}><Search value={q} onChange={setQ} placeholder="Search patient, receipt or service" /><div className="perseg">{[['', 'All', prows.length], ['Received', 'Received', prows.filter((x: any) => x.st[0] === 'Received').length], ['Installment due', 'Installments', prows.filter((x: any) => x.k === 'inst').length], ['Refunded', 'Refunded', prows.filter((x: any) => x.st[0] === 'Refunded').length]].map(([k, n, c]) => <button key={k as string} className={st === k ? 'on' : ''} onClick={() => setSt(k as string)}>{n} {c}</button>)}</div><select aria-label="Method" value={mt} onChange={e => setMt(e.target.value)} style={{ width: 'auto' }}><option value="">All methods</option>{ref.methods.map(x => <option key={x.name}>{x.name}</option>)}</select><div className="grow" /><span className="small muted">{PL.length} rows · in <b>{money(sum(PL.filter((x: any) => x.k !== 'inst'), (x: any) => x.amt))}</b></span></div>
-      <div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Reference</th><th>Patient</th><th>Method</th><th>Status</th><th className="num">Amount</th><th /></tr></thead><tbody>
-        {byDay(PL.slice(0, lim), (x: any) => x.d).map(g => [<tr key={'d' + g.d} className="pdayh"><td colSpan={6}>{fdateY(g.d)}<span>{g.l.length}</span></td></tr>, ...g.l.map((x: any, i: number) => <tr key={g.d + i} className={x.k === 'inst' ? 'pinst' : ''}><td><b>{x.ref}</b><div className="small muted">{x.item}</div></td><td>{pn(x.pid)}</td><td className="small">{x.method}{x.by && <div className="muted">{x.by}</div>}</td><td><span className={'pill ' + x.st[1]}>{x.st[0]}</span></td><td className="num"><b className={x.amt < 0 ? 'db' : ''}>{x.amt < 0 ? '−' + nf(-x.amt) : nf(x.amt)}</b></td><td style={{ textAlign: 'right' }}>{x.k === 'inst' && <button className="btn sm pri" onClick={() => setM({ k: 'pay', inv: x.inv })}>Collect</button>}</td></tr>)])}
-        {!PL.length && <tr><td colSpan={6}><div className="empty">Nothing in this period</div></td></tr>}</tbody></table></div>
-      {PL.length > lim && <div style={{ textAlign: 'center', padding: 14 }}><button className="btn" onClick={() => setLim(lim + 60)}>Show more ({PL.length - lim} left)</button></div>}</div>
-      <div className="card"><div className="card-h"><h2>By method</h2></div><HBars isMoney rows={Object.entries(PL.filter((x: any) => x.k === 'pay').reduce((o: any, x: any) => { const k = String(x.method || 'Other').split(' · ')[0]; o[k] = (o[k] || 0) + x.amt; return o; }, {})).sort((a: any, b: any) => b[1] - a[1]).map(([l, v]: any) => ({ l, v }))} /></div></div>}
-    {tab === 'accounts' && (() => { const AL = accs.filter(x => (!af || (af === 'due' && (x.a.dueNow > 0 || x.a.overdue.length)) || (af === 'future' && x.a.future > 0) || (af === 'credit' && x.a.credit > 0) || (af === 'settled' && x.a.status[0] === 'Settled')) && (!dc || x.P.doctor_id === dc) && (!q || (x.P.name + ' ' + x.P.file_no + ' ' + (x.P.phone || '')).toLowerCase().includes(q.toLowerCase()))).sort((p, o) => (o.a.dueNow + o.a.overdue.length * 1e6) - (p.a.dueNow + p.a.overdue.length * 1e6) || o.a.future - p.a.future);
-      return <div className="card flush"><div className="filters" style={{ padding: '14px 16px' }}><Search value={q} onChange={setQ} placeholder="Search patient, file or phone" /><div className="perseg">{[['', 'All'], ['due', 'Due now'], ['future', 'Upcoming'], ['credit', 'In credit'], ['settled', 'Settled']].map(([k, n]) => <button key={k} className={af === k ? 'on' : ''} onClick={() => setAf(k)}>{n}</button>)}</div><div className="grow" /><span className="small muted">{AL.length} patients · as of today</span></div>
-      <div className="tablewrap"><table className="actbl"><thead><tr><th>Patient</th><th className="num">Total cost</th><th className="num">Discount</th><th className="num">After discount</th><th className="num">Paid</th><th className="num">Used</th><th className="num">Due now</th><th className="num">Upcoming</th><th>Status</th><th /></tr></thead><tbody>
-        {AL.slice(0, lim).map(({ P, a }) => <tr key={P.id} className="clk" onClick={() => nav(`/patients/${P.id}?tab=billing`)}><td><b>{P.name}</b><div className="small muted">{P.file_no}</div></td><td className="num">{nf(a.cost)}</td><td className="num">{a.disc ? '−' + nf(a.disc) : '—'}</td><td className="num">{nf(a.after)}</td><td className="num">{nf(a.paid)}</td><td className="num">{nf(a.used)}</td><td className="num">{a.dueNow ? <b className="db">{nf(a.dueNow)}</b> : a.credit ? <span className="dg">+{nf(a.credit)} credit</span> : '—'}</td><td className="num">{a.future ? nf(a.future) : '—'}</td>
-          <td><span className={'pill ' + (a.status[1] === 'bad' ? 'p-bad' : a.status[1] === 'good' ? 'p-good' : 'p-info')}>{a.status[0]}</span>{a.overdue.length > 0 && <div className="small db">{a.overdue.length} overdue</div>}</td><td>{a.unpaid > 0 && <button className="btn sm pri" onClick={e => { e.stopPropagation(); setM({ k: 'pay', pid: P.id }); }}>Collect</button>}</td></tr>)}
-        {!AL.length && <tr><td colSpan={10}><div className="empty">No patients here</div></td></tr>}</tbody>
-        <tfoot><tr><td><b>Total</b></td><td className="num"><b>{nf(sum(AL, x => x.a.cost))}</b></td><td className="num"><b>{nf(sum(AL, x => x.a.disc))}</b></td><td className="num"><b>{nf(sum(AL, x => x.a.after))}</b></td><td className="num"><b>{nf(sum(AL, x => x.a.paid))}</b></td><td className="num"><b>{nf(sum(AL, x => x.a.used))}</b></td><td className="num"><b className="db">{nf(sum(AL, x => x.a.dueNow))}</b></td><td className="num"><b>{nf(sum(AL, x => x.a.future))}</b></td><td colSpan={2} /></tr></tfoot></table></div>
-      {AL.length > lim && <div style={{ textAlign: 'center', padding: 14 }}><button className="btn" onClick={() => setLim(lim + 60)}>Show more ({AL.length - lim} left)</button></div>}</div>; })()}
-    {tab === 'disc' && <div className="card flush"><div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Invoice</th><th>Patient</th><th>Service</th><th className="num">Price</th><th className="num">Discount asked</th><th>Asked</th><th /></tr></thead><tbody>
-      {pend.map(i => <tr key={i.id}><td className="small"><b>{i.id}</b></td><td>{pn(i.patient_id)}</td><td>{i.item}</td><td className="num">{nf(i.price)}</td><td className="num"><b>{nf(i.discount)}</b> <span className="small muted">({(i.discount / i.price * 100).toFixed(1)}%)</span><div className="small muted">net would be {nf(i.price - i.discount)}</div></td><td className="small">{fdate(i.date)}</td><td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{['admin', 'subadmin', 'accountant'].includes(role || '') ? <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}><button className="btn sm good" onClick={() => decide(i, true)}>Approve</button><button className="btn sm bad" onClick={() => decide(i, false)}>Reject</button></div> : <span className="muted small">Waiting for admin</span>}</td></tr>)}
-      {!pend.length && <tr><td colSpan={7}><div className="empty">No discounts waiting</div></td></tr>}</tbody></table></div></div>}
-    {tab === 'disc' && <div className="card flush" style={{ marginTop: 12 }}><div className="card-h" style={{ padding: '14px 18px 0' }}><h2>Discounts in this period</h2></div><div className="tablewrap"><table><tbody>{invR.filter(i => +i.discount && i.discount_status !== 'Pending').map(i => <tr key={i.id}><td className="small">{fdate(i.date)}</td><td>{pn(i.patient_id)}</td><td>{i.item}</td><td className="num">{nf(i.discount)} <span className="small muted">{Math.round(i.discount / i.price * 100)}%</span></td><td><span className={'pill ' + (i.discount_status === 'Approved' ? 'p-good' : 'p-bad')}>{i.discount_status}</span></td></tr>)}{!invR.some(i => +i.discount && i.discount_status !== 'Pending') && <tr><td><div className="empty small">None</div></td></tr>}</tbody></table></div></div>}
-    {m?.k === 'pay' && <PayModal invoiceId={m.inv} patientId={m.pid} onClose={() => setM(null)} />}
-    {m?.k === 'pay' && !m.inv && !m.pid && <PickThenPay onClose={() => setM(null)} />}
-    {m?.k === 'inv' && <InvoiceModal onClose={() => setM(null)} />}
+    <div className="rs-top"><Tabs value={tab} onChange={t => { setTab(t); setLim(40); }} tabs={[['accounts', 'Patient accounts', owing.length], ['moves', 'Transactions', moves.length], ['disc', 'Discount approvals', pend.length]]} /></div>
+
+    {tab === 'accounts' && <div className="card flush"><div className="filters" style={{ padding: '14px 16px' }}><Search value={q} onChange={setQ} placeholder="Search patient, file or phone" />
+      <div className="perseg">{[['owe', 'Owes', owing.length], ['credit', 'In credit', credit.length], ['settled', 'Settled'], ['all', 'All', rows.length]].map(([k, l, n]: any) => <button key={k} className={af === k ? 'on' : ''} onClick={() => setAf(k)}>{l}{n != null && <span className="tcount">{n}</span>}</button>)}</div></div>
+      <div className="tablewrap"><table><thead><tr><th>Patient</th><th className="num">Charges (debit)</th><th className="num">Paid (credit)</th><th className="num">Discounts</th><th className="num">Refunded</th><th className="num">Balance</th><th /></tr></thead><tbody>
+        {AL.slice(0, lim).map(({ a, p }: any) => { const [bl, bc] = balLabel(+a.balance); return <tr key={p.id} style={{ cursor: 'pointer' }} onClick={() => setM({ k: 'acc', pid: p.id, name: p.name })}>
+          <td><b>{p.name}</b><div className="small muted">{p.file_no} · {p.phone}</div></td><td className="num">{nf(+a.charges)}</td><td className="num">{nf(+a.paid)}</td>
+          <td className="num">{+a.discounts ? nf(+a.discounts) : '—'}{+a.pending_discounts > 0 && <div className="small" style={{ color: 'var(--warn)' }}>{nf(+a.pending_discounts)} waiting</div>}</td><td className="num">{+a.refunded ? nf(+a.refunded) : '—'}</td>
+          <td className="num"><b>{nf(Math.abs(+a.balance))}</b> <span className={'pill ' + bc}>{bl}</span></td>
+          <td style={{ textAlign: 'right' }}>{+a.balance > 0.5 && <button className="btn sm pri" onClick={e => { e.stopPropagation(); setM({ k: 'pay', pid: p.id }); }}>Take payment</button>}</td></tr>; })}
+        {!AL.length && <tr><td colSpan={7}><div className="empty">No patients here</div></td></tr>}</tbody>
+        {AL.length > 0 && <tfoot><tr><td><b>Total</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.charges))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.paid))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.discounts))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.refunded))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.balance))}</b></td><td /></tr></tfoot>}</table></div>
+      {AL.length > lim && <div style={{ textAlign: 'center', padding: 14 }}><button className="btn" onClick={() => setLim(lim + 60)}>Show more ({AL.length - lim} left)</button></div>}</div>}
+
+    {tab === 'moves' && <div className="paym2"><div className="card flush"><div className="filters" style={{ padding: '14px 16px' }}><Search value={q} onChange={setQ} placeholder="Search patient or description" />
+      <div className="perseg">{[['', 'All'], ['charge', 'Charges'], ['payment', 'Payments'], ['discount', 'Discounts'], ['refund', 'Refunds']].map(([k, l]) => <button key={k} className={mv === k ? 'on' : ''} onClick={() => setMv(k)}>{l}</button>)}</div></div>
+      <div className="tablewrap"><table><thead><tr><th>Patient</th><th>Description</th><th className="num">Debit</th><th className="num">Credit</th></tr></thead><tbody>
+        {byDay(ML.slice(0, lim), x => x.d).map(g => [<tr key={'d' + g.d} className="pdayh"><td colSpan={4}>{fdateY(g.d)}<span>in {nf(sum(g.l, x => x.credit))} · charged {nf(sum(g.l, x => x.debit))}</span></td></tr>,
+          ...g.l.map((x, i) => <tr key={g.d + i} style={{ cursor: 'pointer' }} onClick={() => setM({ k: 'acc', pid: x.pid, name: pn(x.pid) })}><td><b>{pn(x.pid)}</b></td><td>{x.text}{(x.sub || x.by) && <div className="small muted">{[x.sub, x.by].filter(Boolean).join(' · ')}</div>}</td><td className="num">{x.debit ? nf(x.debit) : ''}</td><td className="num">{x.credit ? <b style={{ color: 'var(--good)' }}>{nf(x.credit)}</b> : ''}</td></tr>)])}
+        {!ML.length && <tr><td colSpan={4}><div className="empty">Nothing in this period</div></td></tr>}</tbody></table></div>
+      {ML.length > lim && <div style={{ textAlign: 'center', padding: 14 }}><button className="btn" onClick={() => setLim(lim + 80)}>Show more ({ML.length - lim} left)</button></div>}</div>
+      <div className="card"><div className="card-h"><h2>Collected by method</h2></div><HBars isMoney rows={Object.entries(pays.reduce((o: any, p: any) => { const k = String(p.method || 'Other').split(' · ')[0]; o[k] = (o[k] || 0) + +p.amount; return o; }, {})).sort((a: any, b: any) => b[1] - a[1]).map(([l, v]: any) => ({ l, v }))} /></div></div>}
+
+    {tab === 'disc' && <div className="card flush"><div className="tablewrap"><table><thead><tr><th>Patient</th><th>Reason</th><th className="num">Amount</th><th>Asked by</th><th /></tr></thead><tbody>
+      {pend.map((d: any) => <tr key={d.id}><td><b>{pn(d.patient_id)}</b><div className="small muted">{fdate(d.date)}</div></td><td>{d.reason || '—'}</td><td className="num"><b>{nf(d.amount)}</b></td><td className="small">{d.by_name || '—'}</td>
+        <td style={{ textAlign: 'right' }}>{role === 'admin' || role === 'subadmin' ? <DecideBtns d={d} /> : <span className="small muted">Waiting for admin</span>}</td></tr>)}
+      {!pend.length && <tr><td colSpan={5}><div className="empty">No discounts waiting</div></td></tr>}</tbody></table></div></div>}
+
+    {m?.k === 'acc' && <Modal wide title={m.name} onClose={() => setM(null)}><Statement pid={m.pid} /></Modal>}
+    {m?.k === 'pay' && <PayModal patientId={m.pid} onClose={() => setM(null)} />}
+    {m?.k === 'disc' && <DiscountModal onClose={() => setM(null)} />}
+    {m?.k === 'charge' && <ChargeModal onClose={() => setM(null)} />}
     {m?.k === 'refund' && <RefundModal onClose={() => setM(null)} />}
-    <span hidden>{me?.id}</span>
   </div>;
 }
-export function PickThenPay({ onClose }: { onClose: () => void }) { const [p, setP] = useState<any>(null); if (p) return <PayModal patientId={p.id} onClose={onClose} />; return <Modal title="Collect payment" onClose={onClose}><PersonPicker value={null} onChange={setP} allowLeads={false} /></Modal>; }
-function InvoiceModal({ onClose }: { onClose: () => void }) {
-  const { ref, toast, log } = useApp(); const inv = useInvalidate();
-  const [p, setP] = useState<any>(null); const [sid, setSid] = useState(ref.services[0]?.id || ''); const [price, setPrice] = useState(String(ref.services[0]?.price || '')); const [docId, setDocId] = useState(ref.doctors[0]?.id || ''); const [disc, setDisc] = useState('');
-  const save = async () => { if (!p) return toast('Choose a patient', 'err'); const s = ref.services.find(x => x.id === sid); if (!s || !(+price > 0)) return toast('Choose a service and price', 'err'); try { await insert('invoices', { id: 'INV-' + Date.now().toString(36).toUpperCase().slice(-6), patient_id: p.id, item: s.name, doctor_id: docId, price: +price, discount: +disc || 0, discount_status: +disc > 0 ? 'Pending' : 'None', date: today() }); log('New invoice', `${p.name} · ${s.name}`); inv('invoices', 'invoice_balances'); toast('Invoice created'); onClose(); } catch (e: any) { toast(e.message, 'err'); } };
-  return <Modal title="New invoice" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" onClick={save}>Create invoice</button></>}>
-    <PersonPicker value={p} onChange={setP} allowLeads={false} />
-    <div className="grid2" style={{ marginTop: 10 }}><Field label="Service"><select value={sid} onChange={e => { setSid(e.target.value); setPrice(String(ref.services.find(x => x.id === e.target.value)?.price || '')); }}>{ref.services.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field><Field label="Price"><input type="number" value={price} onChange={e => setPrice(e.target.value)} /></Field>
-      <Field label="Doctor"><select value={docId} onChange={e => setDocId(e.target.value)}>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field><Field label="Discount" hint="needs approval"><input type="number" value={disc} onChange={e => setDisc(e.target.value)} /></Field></div></Modal>;
-}
-export function RefundModal({ onClose }: { onClose: () => void }) {
-  const { ref, me, toast, log } = useApp(); const inv = useInvalidate();
-  const [p, setP] = useState<any>(null); const { data: invs = [] } = useRows<any>('invoice_balances', { filters: [['patient_id', 'eq', p?.id || '-']] }, !!p);
-  const [iid, setIid] = useState(''); const [amt, setAmt] = useState(''); const [method, setMethod] = useState('Cash'); const [reason, setReason] = useState('');
-  const cur = invs.find((i: any) => i.id === iid); const maxR = cur ? cur.paid - cur.refunded : 0;
-  const save = async () => { if (!cur) return toast('Choose the invoice', 'err'); if (!(+amt > 0) || +amt > maxR) return toast(`Refund must be between 1 and ${nf(maxR)}`, 'err'); if (!reason.trim()) return toast('Write the reason', 'err'); try { await insert('refunds', { id: newId('RF'), date: today(), patient_id: p.id, invoice_id: cur.id, method, amount: +amt, reason, by_name: me?.name }); log('Refund', `${p.name} · ${money(+amt)}`); inv('refunds', 'invoice_balances'); toast('Refund saved'); onClose(); } catch (e: any) { toast(e.message, 'err'); } };
-  return <Modal title="Refund" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" onClick={save}>Save refund</button></>}>
-    <PersonPicker value={p} onChange={setP} allowLeads={false} />
-    {p && <div className="grid2" style={{ marginTop: 10 }}><Field label="Invoice"><select value={iid} onChange={e => setIid(e.target.value)}><option value="">Choose…</option>{invs.filter((i: any) => i.paid - i.refunded > 0).map((i: any) => <option key={i.id} value={i.id}>{i.item} · paid {nf(i.paid - i.refunded)}</option>)}</select></Field><Field label="Amount"><input type="number" value={amt} onChange={e => setAmt(e.target.value)} /></Field>
-      <Field label="Method"><select value={method} onChange={e => setMethod(e.target.value)}>{ref.methods.filter(x => x.enabled).map(x => <option key={x.name}>{x.name}</option>)}</select></Field><Field label="Reason"><input value={reason} onChange={e => setReason(e.target.value)} /></Field></div>}</Modal>;
-}
+export function PickThenPay({ onClose }: { onClose: () => void }) { return <PayModal onClose={onClose} />; }
+export { RefundModal };

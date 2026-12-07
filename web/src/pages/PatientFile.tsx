@@ -3,16 +3,17 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../lib/app';
 import { supabase } from '../lib/supabase';
 import { insert, newId, update, useInvalidate, useRows } from '../lib/db';
-import { account, ACTIVE, labDist, labFlag, labRange, patStage, qKind, type Kind } from '../lib/clinic';
+import { account, ACTIVE, labDist, labFlag, labRange, PAT_STAGES, patStage, qKind, type Kind } from '../lib/clinic';
 import { lineChart, barSpark, type Pt } from '../lib/charts';
 import { age, bmi, daysBetween, fdate, fdateY, fx, hm, money, nf, short, today } from '../lib/format';
 import { ApptPill, Avatar, Field, Icon, Loading, Modal, Tabs } from '../components/ui';
 import { AddServiceModal, ApptModal, BookModal, PayModal } from '../components/modals';
+import { Statement } from '../components/money';
 import { WaModal } from '../components/WaModal';
 import { PostopModal, PreopModal } from '../components/ClinicalForms';
 import type { Appointment, Installment, Invoice, LabTest, Patient, Payment, Pkg, Refund, Task } from '../lib/types';
 
-const TABS = [['overview', 'Overview'], ['appts', 'Appointments'], ['results', 'Results'], ['treatment', 'Treatment'], ['billing', 'Billing'], ['comments', 'Dr comments'], ['files', 'Files']] as const;
+const TABS = [['overview', 'Overview'], ['appts', 'Bookings'], ['results', 'Results'], ['treatment', 'Treatment'], ['billing', 'Billing'], ['comments', 'Dr comments'], ['files', 'Files']] as const;
 type TabK = typeof TABS[number][0];
 const Svg = ({ html }: { html: string }) => <div dangerouslySetInnerHTML={{ __html: html }} />;
 
@@ -36,7 +37,7 @@ export default function PatientFile() {
   return <div className="pf4">
     <div className="card ph2">
       <div className="ph2-top"><Avatar name={P.name} size={52} />
-        <div className="ph2-id"><div className="ph2-n"><h1>{P.name}</h1><span className={'pill ' + st.cls}>{st.op ? `Post-op · day ${daysBetween(st.op.date, today())}` : st.label}</span></div>
+        <div className="ph2-id"><div className="ph2-n"><h1>{P.name}</h1>{st.op || st.label === 'Surgery booked' || !app.can('patients') ? <span className={'pill ' + st.cls}>{st.op ? `Post-op · day ${daysBetween(st.op.date, today())}` : st.label}</span> : <StagePick p={P} label={st.label} cls={st.cls} />}</div>
           <div className="ph2-m">{P.gender}{P.dob ? ` · ${age(P.dob)} years` : ''}<i />File {P.file_no || '—'}<i />{doc(P.doctor_id).name}<i />{P.phone}</div></div>
         <div className="pabs2">
           <button className="pab2 chat" onClick={() => setModal('wa')} title="WhatsApp"><Icon n="whatsapp" s={17} /><span>Chat</span></button>
@@ -58,7 +59,7 @@ export default function PatientFile() {
       {tab === 'appts' && <Appts P={P} appts={appts} tasks={tasks} onBook={(t?: string) => setModal(t ? 'book:' + t : 'book')} />}
       {tab === 'results' && <Results P={P} inbody={inbody} op={st.op?.date} />}
       {tab === 'treatment' && <Treatment P={P} />}
-      {tab === 'billing' && moneyOk && <Billing P={P} pkgs={pkgs} appts={appts} />}
+      {tab === 'billing' && moneyOk && <Statement pid={P.id} name={P.name} />}
       {tab === 'comments' && <Comments P={P} />}
       {tab === 'files' && <Files P={P} />}
     </div>
@@ -198,7 +199,7 @@ function Results({ P, inbody, op }: { P: Patient; inbody: any[]; op?: string }) 
       <div className="tablewrap" style={{ marginTop: 10 }}><table><thead><tr><th>Date</th><th className="num">Value</th><th className="num">Change</th></tr></thead><tbody>{pts.slice().reverse().map((p, i, arr) => <tr key={p.d + i}><td>{fdateY(p.d)}</td><td className="num">{val(chart, p.v)}</td><td className="num">{arr[i + 1] ? chg(chart, arr[i + 1].v, p.v) : null}</td></tr>)}</tbody></table></div></Modal>; })();
   return <div>
     <div className="rs-top"><div className="perseg rs-seg">{tabs.map(([k, n]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); setA(0); setB(-1); }}>{n}</button>)}</div>{addBtn}</div>
-    {view === 'over' ? overview() : table()}
+    {view === 'over' ? overview() : <>{table()}<ResultFiles P={P} view={view} canUp={view === 'labs' ? clinicalWrite : ed} /></>}
     {chartRow}
     {modal === 'inbody' && <InbodyModal P={P} onClose={() => setModal(null)} />}
     {modal === 'lab' && <LabModal P={P} onClose={() => setModal(null)} />}
@@ -207,27 +208,56 @@ function Results({ P, inbody, op }: { P: Patient; inbody: any[]; op?: string }) 
 }
 function InbodyModal({ P, onClose }: { P: Patient; onClose: () => void }) {
   const { me, toast, log } = useApp(); const inv = useInvalidate();
-  const [f, setF] = useState({ date: today(), weight: '', fat: '', muscle: '', note: '' });
-  const save = async () => { if (!(+f.weight > 20)) return toast('Enter the weight', 'err'); try { await insert('inbody', { id: newId('IB'), patient_id: P.id, date: f.date, weight: +f.weight, data: { ...(f.fat ? { fat: +f.fat } : {}), ...(f.muscle ? { muscle: +f.muscle } : {}), by: me?.name }, note: f.note || null }); log('Added weight', P.name); inv('inbody'); toast('Saved'); onClose(); } catch (e: any) { toast(e.message, 'err'); } };
+  const [f, setF] = useState({ date: today(), weight: '', fat: '', muscle: '', note: '' }); const [files, setFiles] = useState<File[]>([]);
+  const save = async () => { if (!(+f.weight > 20) && !files.length) return toast('Enter the weight or attach the InBody print-out', 'err'); try { if (files.length) { await uploadFiles(P.id, files, 'InBody'); inv('attachments'); } if (!(+f.weight > 20)) { log('Uploaded InBody', P.name); toast('Uploaded'); onClose(); return; } await insert('inbody', { id: newId('IB'), patient_id: P.id, date: f.date, weight: +f.weight, data: { ...(f.fat ? { fat: +f.fat } : {}), ...(f.muscle ? { muscle: +f.muscle } : {}), by: me?.name }, note: f.note || null }); log('Added weight', P.name); inv('inbody'); toast('Saved'); onClose(); } catch (e: any) { toast(e.message, 'err'); } };
   return <Modal title="Add weight / InBody" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" onClick={save}>Save</button></>}>
     <div className="grid2">{([['date', 'Date', 'date'], ['weight', 'Weight (kg)', 'number'], ['fat', 'Body fat (%)', 'number'], ['muscle', 'Muscle mass (kg)', 'number']] as const).map(([k, l, t]) => <Field key={k} label={l}><input type={t} value={(f as any)[k]} onChange={e => setF({ ...f, [k]: e.target.value })} /></Field>)}</div>
-    <Field label="Note"><input value={f.note} onChange={e => setF({ ...f, note: e.target.value })} /></Field></Modal>;
+    <Field label="Note"><input value={f.note} onChange={e => setF({ ...f, note: e.target.value })} /></Field>
+    <Field label="InBody print-out"><FilePick files={files} setFiles={setFiles} /></Field></Modal>;
 }
 function LabModal({ P, onClose }: { P: Patient; onClose: () => void }) {
   const { ref, me, toast, log } = useApp(); const inv = useInvalidate();
-  const [date, setDate] = useState(today()); const [tp, setTp] = useState('Follow-up'); const [lab, setLab] = useState(''); const [v, setV] = useState<Record<string, string>>({}); const [comment, setComment] = useState('');
-  const save = async () => { const values = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== '')); if (!Object.keys(values).length) return toast('Enter at least one result', 'err'); try { await insert('lab_results', { id: newId('LR'), patient_id: P.id, date, timepoint: tp, lab: lab || null, by_name: me?.name, values, comment: comment || null }); log('Added lab results', P.name); inv('lab_results'); toast('Lab results saved'); onClose(); } catch (e: any) { toast(e.message, 'err'); } };
+  const [date, setDate] = useState(today()); const [tp, setTp] = useState('Follow-up'); const [lab, setLab] = useState(''); const [v, setV] = useState<Record<string, string>>({}); const [comment, setComment] = useState(''); const [files, setFiles] = useState<File[]>([]);
+  const save = async () => { const values = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== '')); if (!Object.keys(values).length && !files.length) return toast('Enter at least one result or attach the lab report', 'err'); try { if (files.length) { await uploadFiles(P.id, files, 'Lab result'); inv('attachments'); } if (!Object.keys(values).length) { log('Uploaded lab report', P.name); toast('Lab report uploaded'); onClose(); return; } await insert('lab_results', { id: newId('LR'), patient_id: P.id, date, timepoint: tp, lab: lab || null, by_name: me?.name, values, comment: comment || null }); log('Added lab results', P.name); inv('lab_results'); toast('Lab results saved'); onClose(); } catch (e: any) { toast(e.message, 'err'); } };
   const panels = [...new Set(ref.labTests.map(t => t.panel))];
   return <Modal wide title="Add lab results" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" onClick={save}>Save results</button></>}>
     <div className="grid3"><Field label="Date"><input type="date" value={date} onChange={e => setDate(e.target.value)} /></Field><Field label="Time point"><select value={tp} onChange={e => setTp(e.target.value)}>{['Pre-op', '1 month', '3 months', '6 months', '12 months', 'Follow-up'].map(x => <option key={x}>{x}</option>)}</select></Field><Field label="Lab"><input value={lab} onChange={e => setLab(e.target.value)} placeholder="Alfa Lab" /></Field></div>
+    <Field label="Lab report (photo or PDF)" hint="you can upload the report alone, without typing the values"><FilePick files={files} setFiles={setFiles} /></Field>
     {panels.map(pn => <div key={pn}><div className="as-step" style={{ marginTop: 8 }}>{pn}</div><div className="grid3">{ref.labTests.filter(t => t.panel === pn).map(t => { const g = labRange(t, P.gender); return <Field key={t.id} label={t.name} hint={`${t.unit} · ${g.lo ?? ''}–${g.hi ?? ''}`}><input type="number" step="any" value={v[t.id] || ''} onChange={e => setV({ ...v, [t.id]: e.target.value })} /></Field>; })}</div></div>)}
     <Field label="Doctor's comment"><textarea rows={2} value={comment} onChange={e => setComment(e.target.value)} /></Field></Modal>;
 }
 function MeasModal({ P, onClose }: { P: Patient; onClose: () => void }) {
-  const { me, toast } = useApp(); const inv = useInvalidate(); const [date, setDate] = useState(today()); const [v, setV] = useState<Record<string, string>>({});
-  const save = async () => { const vals = Object.fromEntries(Object.entries(v).filter(([, x]) => x)); if (!Object.keys(vals).length) return toast('Enter at least one measurement', 'err'); try { await insert('measurements', { id: newId('MS'), patient_id: P.id, date, by_name: me?.name, v: vals }); inv('measurements'); toast('Saved'); onClose(); } catch (e: any) { toast(e.message, 'err'); } };
+  const { me, toast } = useApp(); const inv = useInvalidate(); const [date, setDate] = useState(today()); const [v, setV] = useState<Record<string, string>>({}); const [files, setFiles] = useState<File[]>([]);
+  const save = async () => { const vals = Object.fromEntries(Object.entries(v).filter(([, x]) => x)); if (!Object.keys(vals).length && !files.length) return toast('Enter at least one measurement or attach a photo', 'err'); try { if (files.length) { await uploadFiles(P.id, files, 'Measurements'); inv('attachments'); } if (!Object.keys(vals).length) { toast('Uploaded'); onClose(); return; } await insert('measurements', { id: newId('MS'), patient_id: P.id, date, by_name: me?.name, v: vals }); inv('measurements'); toast('Saved'); onClose(); } catch (e: any) { toast(e.message, 'err'); } };
   return <Modal title="Add measurements (cm)" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" onClick={save}>Save</button></>}>
-    <Field label="Date"><input type="date" value={date} onChange={e => setDate(e.target.value)} /></Field><div className="grid2">{MEAS.map(([k, l]) => <Field key={k} label={l}><input type="number" value={v[k] || ''} onChange={e => setV({ ...v, [k]: e.target.value })} /></Field>)}</div></Modal>;
+    <Field label="Date"><input type="date" value={date} onChange={e => setDate(e.target.value)} /></Field><div className="grid2">{MEAS.map(([k, l]) => <Field key={k} label={l}><input type="number" value={v[k] || ''} onChange={e => setV({ ...v, [k]: e.target.value })} /></Field>)}</div>
+    <Field label="Photo or PDF"><FilePick files={files} setFiles={setFiles} /></Field></Modal>;
+}
+
+
+/* ---------------- result files (lab reports, InBody print-outs, measurement sheets) ---------------- */
+const KIND_OF: Record<string, string> = { labs: 'Lab result', body: 'InBody', over: 'InBody', meas: 'Measurements' };
+async function uploadFiles(pid: string, files: File[], kind: string) {
+  for (const f of files) {
+    const path = `${pid}/${Date.now()}-${f.name.replace(/[^\w.\-]/g, '_')}`;
+    const { error } = await supabase.storage.from('patient-files').upload(path, f); if (error) throw error;
+    await insert('attachments', { id: newId('AT'), patient_id: pid, name: f.name, kind, storage_path: path, size_label: f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.round(f.size / 1e3) + ' KB', date: today() });
+  }
+}
+async function openFile(f: any, toast: (m: string, t?: any) => void) { if (!f.storage_path) return toast('This sample file has no stored copy', 'err'); const { data, error } = await supabase.storage.from('patient-files').createSignedUrl(f.storage_path, 300); if (error) return toast(error.message, 'err'); window.open(data.signedUrl, '_blank'); }
+function FilePick({ files, setFiles }: { files: File[]; setFiles: (f: File[]) => void }) {
+  return <div className="fpick"><label className="btn" style={{ cursor: 'pointer' }}><Icon n="upload" s={15} />Attach photo or PDF<input type="file" accept="image/*,application/pdf" capture="environment" multiple hidden onChange={e => setFiles([...files, ...Array.from(e.target.files || [])])} /></label>
+    {files.map((f, i) => <span key={i} className="fpick-f">{f.name}<button type="button" aria-label="Remove" onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button></span>)}</div>;
+}
+function ResultFiles({ P, view, canUp }: { P: Patient; view: string; canUp: boolean }) {
+  const { toast, log } = useApp(); const inv = useInvalidate(); const kind = KIND_OF[view] || 'Report'; const [busy, setBusy] = useState(false);
+  const { data: files = [] } = useRows<any>('attachments', { filters: [['patient_id', 'eq', P.id], ['kind', 'eq', kind]], order: [['date', false]] });
+  const up = async (fl: FileList | null) => { if (!fl?.length) return; setBusy(true); try { await uploadFiles(P.id, Array.from(fl), kind); log('Uploaded ' + kind.toLowerCase(), P.name); inv('attachments'); toast('Uploaded'); } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); } };
+  if (!files.length && !canUp) return null;
+  return <div className="card rfiles"><div className="rfiles-h"><b>{kind === 'Lab result' ? 'Lab reports' : kind === 'InBody' ? 'InBody print-outs' : 'Measurement sheets'}</b><span className="small muted">{files.length ? files.length + ' file' + (files.length > 1 ? 's' : '') : 'Upload a photo or PDF of the paper result'}</span>
+    {canUp && <label className="btn sm" style={{ cursor: 'pointer', marginInlineStart: 'auto' }}><Icon n="upload" s={14} />{busy ? 'Uploading…' : 'Upload photo / PDF'}<input type="file" accept="image/*,application/pdf" multiple hidden onChange={e => up(e.target.files)} /></label>}</div>
+    {files.length > 0 && <div className="rfiles-l">{files.map((f: any) => <button key={f.id} className="rfile" onClick={() => openFile(f, toast)}><Icon n="file" s={16} /><span><b>{f.name}</b><em>{fdateY(f.date)} · {f.size_label}</em></span></button>)}</div>}
+  </div>;
 }
 
 /* ---------------- treatment: prescriptions ---------------- */
@@ -265,52 +295,6 @@ export function RxModal({ P, onClose }: { P: Patient; onClose: () => void }) {
 }
 
 /* ---------------- billing ---------------- */
-function Billing({ P, pkgs, appts }: { P: Patient; pkgs: Pkg[]; appts: Appointment[] }) {
-  const { doc } = useApp();
-  const { data: invs = [] } = useRows<Invoice>('invoices', { filters: [['patient_id', 'eq', P.id]], order: [['date']] });
-  const ids = invs.map(i => i.id);
-  const { data: pays = [] } = useRows<Payment>('payments', { filters: [['invoice_id', 'in', ids.length ? ids : ['-']]], order: [['date', false]] }, true);
-  const { data: refs = [] } = useRows<Refund>('refunds', { filters: [['patient_id', 'eq', P.id]] });
-  const { data: plan = [] } = useRows<Installment>('installments', { filters: [['invoice_id', 'in', ids.length ? ids : ['-']]], order: [['due']] });
-  const [tab, setTab] = useState<'purchases' | 'payments' | 'statement'>('purchases'); const [pf, setPf] = useState(''); const [modal, setModal] = useState<string | null>(null); const [payInv, setPayInv] = useState<string | null>(null);
-  const a = account(invs, pays, refs, pkgs, appts, plan);
-  const hero = a.dueNow > 0 ? ['Due now', a.dueNow, 'bad', 'For sessions already done'] : a.credit > 0 ? ['In credit', a.credit, 'good', 'Paid ahead'] : a.future > 0 ? ['Left to pay', a.future, 'info', 'For upcoming sessions'] : ['Settled', 0, 'good', a.items.length ? 'Everything is paid' : 'No purchases yet'];
-  const pct = (v: number) => a.net > 0 ? Math.round(v / a.net * 100) : 0;
-  const poId = (i: Invoice) => 'PO-' + (1001 + invs.indexOf(i));
-  const rows = [...pays.map(p => ({ d: p.date, k: 'pay', ref: p.ref || p.id, method: p.method || '', by: p.by_name, amt: +p.amount, st: ['Received', 'p-good'] })), ...refs.map(r => ({ d: r.date, k: 'ref', ref: 'Refund', method: r.method || '', by: r.by_name, amt: -r.amount, st: ['Refunded', 'p-bad'], note: r.reason })),
-    ...plan.filter(p => !p.paid_on).map(p => ({ d: p.due, k: 'inst', ref: `Installment ${p.k + 1}`, method: '—', by: '', amt: +p.amount - +p.paid_part, st: p.due < today() ? ['Overdue', 'p-bad'] : ['Installment due', 'p-warn'], inv: p.invoice_id }))].sort((x: any, y: any) => y.d.localeCompare(x.d)) as any[];
-  const L = rows.filter(r => !pf || r.st[0] === pf || (pf === 'Installment due' && r.st[0] === 'Overdue'));
-  const stmt = [...invs.map(i => ({ d: i.date, t: `${poId(i)} · ${i.item}`, debit: invNetOf(i), credit: 0 })), ...pays.map(p => ({ d: p.date, t: `Payment · ${p.method}`, debit: 0, credit: +p.amount })), ...refs.map(r => ({ d: r.date, t: `Refund · ${r.reason || ''}`, debit: +r.amount, credit: 0 }))].sort((x, y) => x.d.localeCompare(y.d));
-  let run = 0;
-  return <div>
-    <div className="card bsum">
-      <div className={'bsum-h ' + hero[2]}><span>{hero[0]}</span><b>{nf(hero[1] as number)}<small>EGP</small></b><em>{hero[3]}</em>{a.overdue.length > 0 && <div className="bsum-w"><Icon n="flag" s={13} /> {a.overdue.length} installment(s) overdue</div>}</div>
-      <div className="bsum-m"><div className="bsum-k"><div><span>Total</span><b>{nf(a.net)}</b><em>{a.disc ? `after ${nf(a.disc)} discount` : 'everything booked'}</em></div><div><span>Paid</span><b className="dg">{nf(a.paid)}</b><em>{a.ref ? `after ${nf(a.ref)} refund` : 'received'}</em></div><div><span>Used</span><b>{nf(a.used)}</b><em>sessions done</em></div><div><span>Left to pay</span><b className={a.dueNow ? 'db' : ''}>{nf(a.unpaid)}</b><em>{a.dueNow ? nf(a.dueNow) + ' due now' : 'upcoming'}</em></div></div>
-        {a.net > 0 && <><div className="bsum-bar"><i style={{ width: pct(Math.min(a.paid, a.net)) + '%' }} className="p" /><i style={{ width: pct(a.dueNow) + '%' }} className="d" /></div><div className="bsum-lg"><span><i className="p" />Paid {pct(Math.min(a.paid, a.net))}%</span>{a.dueNow > 0 && <span><i className="d" />Due now</span>}<span><i className="r" />Remaining</span></div></>}</div>
-      <div className="bsum-a"><button className="btn pri" onClick={() => setModal('pay')}><Icon n="money" />Collect payment</button><button className="btn" onClick={() => setModal('svc')}><Icon n="plus" />Add session / surgery</button></div>
-    </div>
-    <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={[['purchases', 'Purchases', a.items.length], ['payments', 'Payments', rows.length], ['statement', 'Statement']]} /></div>
-    {tab === 'purchases' && (a.items.length ? <div className="card flush bl"><div className="bl-hd"><span>Purchase ID</span><span>Date</span><span className="n">Price</span><span>Progress</span><span className="n">Paid</span><span className="n">Left to pay</span><span /></div>
-      {a.items.slice().reverse().map(x => { const due = x.used > x.paid, pc = x.count ? Math.round(x.done / x.count * 100) : 0; return <div key={x.i.id} className="bl-r">
-        <div className="bl-id" title={`${x.i.item} · ${doc(x.i.doctor_id).name}`}><b>{poId(x.i)}</b></div><div className="bl-dt">{fdateY(x.i.date)}</div>
-        <div className="n"><b>{nf(x.net)}</b>{x.i.discount_status === 'Approved' && +x.i.discount > 0 && <span className="bl-d"><s>{nf(x.i.price)}</s> −{nf(x.i.discount)}</span>}{x.pend > 0 && <span className="bl-d w">{nf(x.pend)} discount pending</span>}{x.ref > 0 && <span className="bl-d r">−{nf(x.ref)} refunded</span>}</div>
-        <div>{x.count > 1 ? <><div className="bl-p"><i style={{ width: pc + '%' }} /></div><span className="bl-pt">{x.done} of {x.count} done{x.booked ? ` · ${x.booked} booked` : ''}</span></> : <span className={'bl-st ' + (x.done ? 'ok' : '')}>{x.done ? 'Done' : 'Not done yet'}</span>}</div>
-        <div className="n">{nf(x.paid)}</div>
-        <div className="n">{x.unpaid > 0 ? <><b className={due ? 'db' : ''}>{nf(x.unpaid)}</b><span className="bl-pt">{due ? 'due now' : 'upcoming'}</span></> : <span className="bl-ok"><Icon n="check" s={13} /> Paid</span>}</div>
-        <div className="bl-a">{x.unpaid > 0 && <button className="btn sm pri" onClick={() => setPayInv(x.i.id)}>Pay</button>}</div></div>; })}
-      <div className="bl-r bl-t"><div className="bl-id"><b>Total</b></div><div /><div className="n"><b>{nf(a.net)}</b></div><div><span className="bl-pt">{nf(a.used)} used</span></div><div className="n"><b>{nf(a.paid)}</b></div><div className="n"><b>{nf(a.unpaid)}</b></div><div /></div></div> : <div className="card empty">No purchases yet.</div>)}
-    {tab === 'payments' && <><div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>{[['', 'All'], ['Received', 'Received'], ['Installment due', 'Installments'], ['Refunded', 'Refunded']].map(([k, n]) => <button key={k} className={'chipf ' + (pf === k ? 'on' : '')} onClick={() => setPf(k)}>{n}</button>)}</div>
-      <div className="card flush"><div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Date</th><th>Reference</th><th>Method</th><th>Status</th><th className="num">Amount</th><th /></tr></thead><tbody>
-        {L.map((r, i) => <tr key={i} className={r.k === 'inst' ? 'pinst' : ''}><td className="small">{fdateY(r.d)}</td><td><b>{r.ref}</b>{r.note && <div className="small muted">{r.note}</div>}</td><td className="small">{r.method}{r.by && <div className="muted">{r.by}</div>}</td><td><span className={'pill ' + r.st[1]}>{r.st[0]}</span></td><td className="num"><b className={r.amt < 0 ? 'db' : ''}>{r.amt < 0 ? '−' + nf(-r.amt) : nf(r.amt)}</b></td><td style={{ textAlign: 'right' }}>{r.k === 'inst' && <button className="btn sm pri" onClick={() => setPayInv(r.inv)}>Collect</button>}{r.k === 'pay' && <button className="btn sm" onClick={() => printReceipt(P, r)}>Receipt</button>}</td></tr>)}
-        {!L.length && <tr><td colSpan={6}><div className="empty">Nothing here</div></td></tr>}</tbody></table></div></div></>}
-    {tab === 'statement' && <div className="card flush"><div className="aps-h"><h2>Statement</h2><div className="grow" /><button className="btn sm" onClick={() => window.print()}><Icon n="file" s={13} />Print</button></div><div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Date</th><th>Description</th><th className="num">Charge</th><th className="num">Paid</th><th className="num">Balance</th></tr></thead><tbody>
-      {stmt.map((s, i) => { run += s.debit - s.credit; return <tr key={i}><td className="small">{fdateY(s.d)}</td><td>{s.t}</td><td className="num">{s.debit ? nf(s.debit) : ''}</td><td className="num">{s.credit ? nf(s.credit) : ''}</td><td className="num"><b>{nf(run)}</b></td></tr>; })}
-    </tbody></table></div></div>}
-    {modal === 'pay' && <PayModal patientId={P.id} onClose={() => setModal(null)} />}
-    {payInv && <PayModal invoiceId={payInv} onClose={() => setPayInv(null)} />}
-    {modal === 'svc' && <AddServiceModal patientId={P.id} onClose={() => setModal(null)} />}
-  </div>;
-}
 function printReceipt(P: Patient, r: any) { const w = window.open('', '_blank'); if (!w) return; const esc = (x: any) => String(x ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[c]);
   w.document.write(`<html><head><title>Receipt ${esc(r.ref)}</title><style>body{font-family:sans-serif;padding:40px;max-width:560px}td{padding:6px 0}.r{text-align:right}</style></head><body><img src="/logo.png" style="height:50px"><h2>Payment receipt</h2><table style="width:100%"><tr><td>Receipt</td><td class=r><b>${esc(r.ref)}</b></td></tr><tr><td>Date</td><td class=r>${esc(fdateY(r.d))}</td></tr><tr><td>Patient</td><td class=r>${esc(P.name)} · File ${esc(P.file_no)}</td></tr><tr><td>Method</td><td class=r>${esc(r.method)}</td></tr><tr><td>Received by</td><td class=r>${esc(r.by)}</td></tr><tr><td><b>Amount</b></td><td class=r><b>${esc(nf(r.amt))} EGP</b></td></tr></table><p style="margin-top:30px;font-size:12px;color:#666">Payments for sessions not yet done can be refunded as per clinic policy. المبالغ المدفوعة لجلسات لم تتم يمكن استردادها حسب سياسة العيادة.</p><script>window.print()</script></body></html>`); w.document.close(); }
 const invNetOf = (i: Invoice) => +i.price - (i.discount_status === 'Approved' ? +i.discount : 0);
@@ -349,10 +333,16 @@ function Files({ P }: { P: Patient }) {
   const up = async (fl: FileList | null) => { if (!fl?.length) return; setBusy(true); try { for (const f of Array.from(fl)) { const path = `${P.id}/${Date.now()}-${f.name.replace(/[^\w.\-]/g, '_')}`; const { error } = await supabase.storage.from('patient-files').upload(path, f); if (error) throw error; await insert('attachments', { id: newId('AT'), patient_id: P.id, name: f.name, kind, storage_path: path, size_label: f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.round(f.size / 1e3) + ' KB', date: today() }); } log('Uploaded file', P.name); inv('attachments'); toast('Uploaded'); } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); } };
   const open = async (f: any) => { if (!f.storage_path) return toast('This sample file has no stored copy', 'err'); const { data, error } = await supabase.storage.from('patient-files').createSignedUrl(f.storage_path, 300); if (error) return toast(error.message, 'err'); window.open(data.signedUrl, '_blank'); };
   return <div>
-    <div className="card fu2-bar"><select value={kind} onChange={e => setKind(e.target.value)}>{['Report', 'Lab result', 'ID copy', 'Consent', 'Scan', 'Photo', 'Other'].map(k => <option key={k}>{k}</option>)}</select><label className="btn pri" style={{ cursor: 'pointer' }}><Icon n="upload" />{busy ? 'Uploading…' : 'Upload files'}<input type="file" multiple hidden onChange={e => up(e.target.files)} /></label></div>
+    <div className="card fu2-bar"><select value={kind} onChange={e => setKind(e.target.value)}>{['Report', 'Lab result', 'InBody', 'Measurements', 'ID copy', 'Consent', 'Scan', 'Photo', 'Other'].map(k => <option key={k}>{k}</option>)}</select><label className="btn pri" style={{ cursor: 'pointer' }}><Icon n="upload" />{busy ? 'Uploading…' : 'Upload files'}<input type="file" multiple hidden onChange={e => up(e.target.files)} /></label></div>
     <div className="card flush"><div className="tablewrap"><table className="tbl-clean"><thead><tr><th>File</th><th>Type</th><th>Date</th><th>Size</th><th /></tr></thead><tbody>
       {files.map((f: any) => <tr key={f.id}><td><b>{f.name}</b></td><td>{f.kind}</td><td className="small">{fdateY(f.date)}</td><td className="small">{f.size_label}</td><td style={{ textAlign: 'right' }}><button className="btn sm" onClick={() => open(f)}>Open</button></td></tr>)}
       {!files.length && <tr><td colSpan={5}><div className="empty">No files yet</div></td></tr>}</tbody></table></div></div>
   </div>;
 }
 export { money };
+
+function StagePick({ p, label, cls }: { p: Patient; label: string; cls: string }) {
+  const { toast, log } = useApp(); const inv = useInvalidate();
+  async function set(v: string) { try { await update('patients', p.id, { stage: v }); log('Changed patient stage', `${p.name} · ${v}`); inv('patients'); toast(`Stage set to ${v}`); } catch (e: any) { toast(e.message, 'err'); } }
+  return <label className={'pill stagepick ' + cls} title="Change stage"><select value={p.stage || label} onChange={e => set(e.target.value)}>{PAT_STAGES.map(x => <option key={x}>{x}</option>)}</select></label>;
+}

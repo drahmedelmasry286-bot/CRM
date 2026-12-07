@@ -82,7 +82,7 @@ export function useNavCounts(): Record<string, number> {
   const { data: td = [] } = useRows<any>('appointments', { select: 'id,status,doctor_id', filters: [['date', 'eq', T]] }, can('reception') || can('queue'));
   const { data: due = [] } = useRows<any>('tasks', { select: 'id', filters: [['status', 'eq', 'open'], ['due', 'lte', T]] }, can('followups'));
   const { data: forms = [] } = useRows<any>('form_submissions', { select: 'id', filters: [['status', 'eq', 'new']] }, can('forms'));
-  const { data: disc = [] } = useRows<any>('invoices', { select: 'id', filters: [['discount_status', 'eq', 'Pending']] }, can('payments'));
+  const { data: disc = [] } = useRows<any>('discounts', { select: 'id', filters: [['status', 'eq', 'Pending']] }, can('payments'));
   const acts = openOnly(useActionItems());
   const qDoc = me?.doctor_id || null;
   return {

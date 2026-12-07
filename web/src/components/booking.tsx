@@ -49,14 +49,18 @@ function useFree(d: Doctor | undefined, kind: Kind, roomId: string, ignoreId?: s
   return { days, timesOn, slot: d ? schedFor(d, kind).slot : 30 };
 }
 
-function DayTime({ days, timesOn, date, setDate, time, setTime, empty }: { days: { dt: string; free: number }[]; timesOn: (d: string) => { time: string; free: boolean }[]; date: string; setDate: (d: string) => void; time: string; setTime: (t: string) => void; empty: string }) {
-  useEffect(() => { if (!days.some(x => x.dt === date && x.free)) { const f = days.find(x => x.free > 0); setDate(f ? f.dt : ''); setTime(''); } }, [days]);
-  const times = date ? timesOn(date) : [];
+function DayTime({ days, timesOn, date, setDate, time, setTime, empty, onBusy, busyT }: { days: { dt: string; free: number }[]; timesOn: (d: string) => { time: string; free: boolean }[]; date: string; setDate: (d: string) => void; time: string; setTime: (t: string) => void; empty: string; onBusy?: (t: string) => void; busyT?: string }) {
+  useEffect(() => { if (!days.some(x => x.dt === date && (x.free || onBusy))) { const f = days.find(x => x.free > 0); setDate(f ? f.dt : ''); setTime(''); } }, [days]);
+  const now = toMin(new Date().toTimeString().slice(0, 5));
+  const times = (date ? timesOn(date) : []).filter(t => t.free || (onBusy && (date > today() || toMin(t.time) > now)));
   if (!days.length) return <div className="bk-empty">{empty}</div>;
   return <>
-    <div className="daychips">{days.map(x => <button key={x.dt} disabled={!x.free} className={date === x.dt ? 'on' : ''} onClick={() => { setDate(x.dt); setTime(''); }}>
+    <div className="daychips">{days.map(x => <button key={x.dt} disabled={!x.free && !onBusy} className={date === x.dt ? 'on' : ''} onClick={() => { setDate(x.dt); setTime(''); }}>
       <b>{new Date(x.dt + 'T00:00').toLocaleDateString('en-GB', { weekday: 'short' })}</b><span>{new Date(x.dt + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span><em>{x.free ? `${x.free} free` : 'Full'}</em></button>)}</div>
-    {date && <div className="slots" style={{ marginTop: 10 }}>{times.filter(t => t.free).map(t => <button key={t.time} className={time === t.time ? 'on' : ''} onClick={() => setTime(t.time)}>{t.time}</button>)}</div>}
+    {date && <div className="slots" style={{ marginTop: 10 }}>{times.map(t => t.free
+      ? <button key={t.time} className={time === t.time ? 'on' : ''} onClick={() => setTime(t.time)}>{t.time}</button>
+      : <button key={t.time} className={'busy' + (busyT === t.time ? ' on' : '')} title="Booked. Click to put the patient on the waiting list for this time" onClick={() => { setTime(''); onBusy!(t.time); }}>{t.time}<em>booked</em></button>)}</div>}
+    {date && onBusy && times.some(t => !t.free) && <p className="small muted" style={{ margin: '8px 2px 0' }}>Grey times are booked. Click one if the patient wants that exact time: they go on the waiting list in case it frees up.</p>}
   </>;
 }
 
@@ -74,6 +78,7 @@ export function BookFlowModal({ o, onClose, onBooked }: { o: FlowOpts; onClose: 
   const [branch, setBranch] = useState(o.branchId || (ref.branches.length === 1 ? ref.branches[0].id : ''));
   const [docId, setDocId] = useState(o.docId || ''); const [svc, setSvc] = useState(o.serviceId || (o.kind === 'appt' && o.wantType ? ref.services.find(s => s.active && s.type === 'Visit' && visitType(s) === o.wantType)?.id || '' : ''));
   const [room, setRoom] = useState(o.room || ''); const [date, setDate] = useState(o.date || ''); const [time, setTime] = useState(o.time || ''); const [busy, setBusy] = useState(false);
+  const [wantT, setWantT] = useState(''); const [wNote, setWNote] = useState(''); const [wPrio, setWPrio] = useState('Normal');
   useEffect(() => { loadPerson(o).then(p => p && setPerson(p));
     if (o.rescheduleId) supabase.from('appointments').select('*').eq('id', o.rescheduleId).single().then(({ data: a }) => { if (!a) return; if (a.branch_id) setBranch(a.branch_id); if (a.service_id) setSvc(a.service_id); else if (!isS) { const v = ref.services.find(s => s.type === 'Visit' && visitType(s) === a.type); v && setSvc(v.id); } if (a.room_id) setRoom(a.room_id); if (a.doctor_id) setDocId(a.doctor_id); if (a.package_id) setPkgId(a.package_id); }); }, []);
   // a patient's created sessions and how many are already booked / done
@@ -119,6 +124,15 @@ export function BookFlowModal({ o, onClose, onBooked }: { o: FlowOpts; onClose: 
       toast(`${person.name} booked: ${service?.name} with ${d?.name} on ${fdate(date)} at ${time}${br ? ' · ' + br : ''}`); onClose();
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   }
+  async function addWait() {
+    if (!person) return toast('Choose the patient first', 'err'); if (!d || !service) return;
+    setBusy(true);
+    try {
+      await insert('waitlist', { patient_id: person.kind === 'patient' ? person.id : null, doctor_id: d.id, spec: service.spec || null, type: isS ? 'Session' : visitType(service), pref: `Wants ${wantT}`, from_date: date, want_time: wantT, branch_id: branch || null, priority: wPrio, note: [isS ? service.name : '', wNote.trim()].filter(Boolean).join(' · ') || null, status: 'Waiting', name: person.name, phone: person.phone });
+      log('Added to waiting list', `${person.name} · ${fdate(date)} ${wantT} · ${d.name}`); inv('waitlist');
+      toast(`${person.name} is on the waiting list for ${fdate(date)} at ${wantT}`); onClose();
+    } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+  }
   if (showNew !== null) return <NewPatientModal initial={showNew} onClose={() => setShowNew(null)} onCreated={p => { setPerson({ kind: 'patient', id: p.id, name: p.name, phone: p.phone, sub: `File ${p.file_no}` }); setShowNew(null); }} />;
   if (create && person) return <CreateSessionsModal patientId={person.id} onClose={() => { setCreate(false); loadPkgs(person.id); }} />;
   const svcName = service?.name; const bname = ref.branches.find(b => b.id === branch)?.name;
@@ -141,7 +155,11 @@ export function BookFlowModal({ o, onClose, onBooked }: { o: FlowOpts; onClose: 
       {needBranch ? <div className="bk-empty">Choose the branch first</div> : !svc ? <div className="bk-empty">Choose the {isS ? 'session' : 'service'} first</div> : <Chips value={room} onChange={x => { setRoom(x); setTime(''); }} empty={`No room${bname ? ' in ' + bname : ''} is set up for ${svcName}. Set it in Settings › Rooms.`} items={rooms.map(r => ({ id: r.id, name: r.name, sub: r.type }))} />}
     </Step>
     <Step n={N('time')} t="Day & time" done={time ? `${fdate(date)} · ${time}` : undefined}>
-      {!ready ? <div className="bk-empty">Choose the steps above to see free times</div> : <DayTime {...free} date={date} setDate={setDate} time={time} setTime={setTime} empty={`${d?.name} has no free ${isS ? 'session' : 'appointment'} times in the next 3 weeks. Check Doctor schedules.`} />}
+      {!ready ? <div className="bk-empty">Choose the steps above to see free times</div> : <><DayTime {...free} date={date} setDate={d2 => { setDate(d2); setWantT(''); }} time={time} setTime={t => { setTime(t); if (t) setWantT(''); }} onBusy={o.rescheduleId ? undefined : setWantT} busyT={wantT} empty={`${d?.name} has no free ${isS ? 'session' : 'appointment'} times in the next 3 weeks. Check Doctor schedules.`} />
+        {wantT && <div className="wl-want"><div><b>{fdate(date)} at {wantT} is booked</b><span>Put {person?.name.split(' ')[0]} on the waiting list for this exact time. If that patient cancels or doesn't come, you'll see it in Action center and on the waiting list.</span></div>
+          <div className="grid2"><Field label="Note"><input value={wNote} onChange={e => setWNote(e.target.value)} placeholder="e.g. Can only come at this time, works mornings" autoFocus /></Field>
+            <Field label="Priority"><select value={wPrio} onChange={e => setWPrio(e.target.value)}><option>Normal</option><option>High</option></select></Field></div>
+          <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}><button className="btn" onClick={() => setWantT('')}>Cancel</button><button className="btn pri" disabled={busy} onClick={addWait}>Add to waiting list for {wantT}</button></div></div>}</>}
     </Step>
   </Modal>;
 }
@@ -154,7 +172,7 @@ export function CreateSessionsModal({ patientId, onClose, onBook }: { patientId?
   const [sid, setSid] = useState(list[0]?.id || ''); const s = ref.services.find(x => x.id === sid);
   const per = s ? +s.price / (s.session_count || 1) : 0;
   const [count, setCount] = useState(String(s?.session_count || 1)); const [price, setPrice] = useState(''); const [docId, setDocId] = useState('');
-  const [disc, setDisc] = useState(''); const [plan, setPlan] = useState('0'); const [busy, setBusy] = useState(false); const [made, setMade] = useState<{ id: string; pid: string } | null>(null);
+  const [busy, setBusy] = useState(false); const [made, setMade] = useState<{ id: string; pid: string } | null>(null);
   useEffect(() => { if (patientId) loadPerson({ patientId }).then(p => p && setPerson(p)); }, []);
   useEffect(() => { setCount(String(s?.session_count || 1)); setPrice(''); }, [sid]);
   const n = Math.max(1, Math.min(100, Math.round(+count || 1)));
@@ -164,10 +182,9 @@ export function CreateSessionsModal({ patientId, onClose, onBook }: { patientId?
     if (!person || person.kind !== 'patient') return toast('Choose a patient with a file', 'err'); if (!s) return toast('Choose the session type', 'err');
     setBusy(true);
     try {
-      const dsc = +disc || 0; const name = `${s.name}${n !== s.session_count ? ` · ${n} sessions` : ''}`;
-      const invRow = await insert<Invoice>('invoices', { id: 'INV-' + Date.now().toString(36).toUpperCase().slice(-6), patient_id: person.id, item: name, doctor_id: docId || null, price: total, discount: dsc, discount_status: dsc > 0 ? 'Pending' : 'None', date: today() });
-      const k = +plan; if (k > 1) { const net = total - dsc, each = Math.round(net / k); await insertMany('installments', Array.from({ length: k }, (_, i) => ({ invoice_id: invRow.id, k: i, due: addDays(today(), 30 * i), amount: i === k - 1 ? net - each * (k - 1) : each, paid_part: 0 }))); }
-      const pk = await insert<any>('packages', { id: newId('PS'), patient_id: person.id, service_id: s.id, type: 'Session', spec: s.spec, doctor_id: docId || null, session_count: n, price: total, invoice_id: invRow.id, status: 'Active', approval: dsc > 0 ? 'Pending' : 'Not needed' });
+      const name = `${s.name}${n !== s.session_count ? ` · ${n} sessions` : ''}`;
+      const invRow = await insert<Invoice>('invoices', { id: 'INV-' + Date.now().toString(36).toUpperCase().slice(-6), patient_id: person.id, item: name, doctor_id: docId || null, price: total, discount: 0, discount_status: 'None', date: today() });
+      const pk = await insert<any>('packages', { id: newId('PS'), patient_id: person.id, service_id: s.id, type: 'Session', spec: s.spec, doctor_id: docId || null, session_count: n, price: total, invoice_id: invRow.id, status: 'Active', approval: 'Not needed' });
       log('Created sessions', `${person.name} · ${n} × ${s.name}`); inv('invoices', 'packages', 'invoice_balances', 'installments');
       toast(`${n} ${s.name} session${n > 1 ? 's' : ''} created for ${person.name}`); setMade({ id: pk.id, pid: person.id });
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
@@ -175,8 +192,8 @@ export function CreateSessionsModal({ patientId, onClose, onBook }: { patientId?
   if (made) return <Modal title="Sessions created" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Done</button>{onBook && <button className="btn pri" onClick={() => onBook(made.id, made.pid)}><Icon n="calendar" s={15} /> Book the first session</button>}</>}>
     <div className="bk-done"><div className="pf-tick">✓</div><p><b>{n} × {s?.name}</b> created for <b>{person?.name}</b>. Book each session whenever the patient is ready, from <b>Book session</b>.</p></div>
   </Modal>;
-  return <Modal wide title="Create sessions" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={save}>Create {n} session{n > 1 ? 's' : ''} · {money(total - (+disc || 0))}</button></>}>
-    <p className="small muted" style={{ marginTop: 0 }}>Creates the sessions and the invoice for the patient. Each session is booked later, one by one.</p>
+  return <Modal wide title="Create sessions" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={save}>Create {n} session{n > 1 ? 's' : ''} · {money(total)}</button></>}>
+    <p className="small muted" style={{ marginTop: 0 }}>Creates the sessions and adds their price to the patient's account. Each session is booked later, one by one.</p>
     <Step n={1} t="Patient" done={person?.name}><PersonPicker value={person} onChange={setPerson} allowLeads={false} /></Step>
     <Step n={2} t="Session type" done={s?.name}><Chips value={sid} onChange={setSid} items={list.map(x => ({ id: x.id, name: x.name, sub: `${nf(x.price)} EGP${x.session_count > 1 ? ` · ${x.session_count} sessions` : ''}` }))} empty="No session services. Add them in Settings › Sessions, surgeries & prices." /></Step>
     <Step n={3} t="Number & price">
@@ -184,8 +201,6 @@ export function CreateSessionsModal({ patientId, onClose, onBook }: { patientId?
         <Field label="Number of sessions"><input type="number" min={1} max={100} value={count} onChange={e => { setCount(e.target.value); setPrice(''); }} /></Field>
         <Field label="Total price (EGP)" hint={per ? `${nf(Math.round(per))} EGP per session` : undefined}><input type="number" value={price !== '' ? price : String(total)} onChange={e => setPrice(e.target.value)} /></Field>
         <Field label="Doctor (optional)"><select value={docId} onChange={e => setDocId(e.target.value)}><option value="">Any doctor</option>{docs.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
-        <Field label="Discount (EGP)" hint="needs approval"><input type="number" value={disc} onChange={e => setDisc(e.target.value)} placeholder="0" /></Field>
-        <Field label="Pay in"><select value={plan} onChange={e => setPlan(e.target.value)}><option value="0">One payment</option>{[2, 3, 4, 6].map(k => <option key={k} value={k}>{k} monthly installments</option>)}</select></Field>
       </div>
     </Step>
   </Modal>;
@@ -198,7 +213,7 @@ export function SurgeryModal({ patientId, rescheduleId, packageId, onClose }: { 
   const list = ref.services.filter(s => s.active && s.type === 'Surgery');
   const [sid, setSid] = useState(''); const s = ref.services.find(x => x.id === sid);
   const [docId, setDocId] = useState(''); const [hosp, setHosp] = useState(ref.hospitals.length === 1 ? ref.hospitals[0].id : '');
-  const [disc, setDisc] = useState(''); const [plan, setPlan] = useState('0'); const [later, setLater] = useState(false);
+  const [later, setLater] = useState(false);
   const [date, setDate] = useState(''); const [time, setTime] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => { (async () => {
     if (rescheduleId) { const { data } = await supabase.from('appointments').select('*').eq('id', rescheduleId).single(); if (data) { setOrig(data); setDocId(data.doctor_id || ''); setHosp(data.hospital_id || ''); setSid(data.service_id || ''); const p = await loadPerson({ patientId: data.patient_id }); p && setPerson(p); } }
@@ -231,9 +246,7 @@ export function SurgeryModal({ patientId, rescheduleId, packageId, onClose }: { 
         await insert('appointment_events', { appointment_id: A.id, text: `Surgery booked${hn ? ' at ' + hn : ''}`, by_name: me?.name });
         log('Booked surgery date', `${person.name} · ${date} ${time}`); inv('appointments', 'appointment_events'); toast(`Surgery booked on ${fdate(date)} at ${time}`); onClose(); return;
       }
-      const dsc = +disc || 0;
-      const invRow = await insert<Invoice>('invoices', { id: 'INV-' + Date.now().toString(36).toUpperCase().slice(-6), patient_id: person.id, item: s!.name, doctor_id: docId, price: s!.price, discount: dsc, discount_status: dsc > 0 ? 'Pending' : 'None', date: today() });
-      const k = +plan; if (k > 1) { const net = s!.price - dsc, each = Math.round(net / k); await insertMany('installments', Array.from({ length: k }, (_, i) => ({ invoice_id: invRow.id, k: i, due: addDays(today(), 30 * i), amount: i === k - 1 ? net - each * (k - 1) : each, paid_part: 0 }))); }
+      const invRow = await insert<Invoice>('invoices', { id: 'INV-' + Date.now().toString(36).toUpperCase().slice(-6), patient_id: person.id, item: s!.name, doctor_id: docId, price: s!.price, discount: 0, discount_status: 'None', date: today() });
       const pk = await insert<any>('packages', { id: newId('PS'), patient_id: person.id, service_id: s!.id, type: 'Surgery', spec: s!.spec, doctor_id: docId, session_count: 1, price: s!.price, invoice_id: invRow.id, status: 'Active', approval: 'Pending' });
       if (!later) {
         const A = await insert<Appointment>('appointments', { id: newId('A'), date, time, doctor_id: docId, spec: s!.spec || null, patient_id: person.id, name: person.name, phone: person.phone, status: 'Booked', type: 'Surgery', room_id: null, package_id: pk.id, hospital_id: hosp || null, service_id: s!.id });
@@ -254,10 +267,7 @@ export function SurgeryModal({ patientId, rescheduleId, packageId, onClose }: { 
       {!fixed && <div className="perseg" style={{ marginBottom: 10 }}><button className={!later ? 'on' : ''} onClick={() => setLater(false)}>Pick the date</button><button className={later ? 'on' : ''} onClick={() => setLater(true)}>Date not set yet</button></div>}
       {later ? <div className="bk-empty">The surgery is saved without a date. Book the date from Surgeries › To schedule when the hospital confirms.</div> : !ready ? <div className="bk-empty">Choose the patient, surgery and doctor to see the doctor's surgery days</div> : <DayTime {...free} date={date} setDate={setDate} time={time} setTime={setTime} empty={`${d?.name} has no free surgery times in the next 3 weeks. Set surgery days in Doctor schedules.`} />}
     </Step>
-    {!fixed && <Step n={6} t="Payment"><div className="grid2">
-      <Field label="Discount (EGP)" hint="needs approval"><input type="number" value={disc} onChange={e => setDisc(e.target.value)} placeholder="0" /></Field>
-      <Field label="Pay in"><select value={plan} onChange={e => setPlan(e.target.value)}><option value="0">One payment</option>{[2, 3, 4, 6].map(k => <option key={k} value={k}>{k} monthly installments</option>)}</select></Field>
-    </div>{s && <div className="kvr tot" style={{ marginTop: 12 }}><span>Total</span><b>{money(s.price - (+disc || 0))}</b></div>}</Step>}
+    {!fixed && s && <div className="kvr tot" style={{ marginTop: 4 }}><span>{s.name} · added to the patient's account</span><b>{money(s.price)}</b></div>}
   </Modal>;
 }
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useUrlParam } from '../lib/urlparam';
 import { useApp } from '../lib/app';
 import { insert, update, useInvalidate, useRows } from '../lib/db';
 import { addDays, fdate, hm, today } from '../lib/format';
@@ -11,16 +12,14 @@ import { kindOfType } from '../lib/clinic';
 const isAppt = (a: { type?: string | null }) => kindOfType(a.type) === 'appt';
 
 export default function Appointments() {
-  const [tab, setTab] = useState<'board' | 'list' | 'month' | 'wait' | 'req'>('board');
+  const [tab, setTab] = useState<'board' | 'list' | 'month' | 'wait'>('board'); useUrlParam('tab', v => setTab(v as any));
   const waitN = useWaitCount('appt');
-  const { data: rq = [] } = useRows('booking_requests', { filters: [['status', 'eq', 'Pending']] });
   return <div>
-    <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={[['board', 'By doctor'], ['list', 'All appointments'], ['month', 'Month'], ['wait', 'Waiting list', waitN], ['req', 'Booking requests', rq.length]]} /></div>
+    <div className="rs-top"><Tabs value={tab} onChange={setTab} tabs={[['board', 'By doctor'], ['list', 'All appointments'], ['month', 'Month'], ['wait', 'Waiting list', waitN]]} /></div>
     {tab === 'board' && <DoctorSlots defKind="appt" lock />}
     {tab === 'list' && <AllList />}
     {tab === 'month' && <Month />}
     {tab === 'wait' && <WaitlistPanel kind="appt" />}
-    {tab === 'req' && <Requests rows={rq} />}
   </div>;
 }
 function AllList() {

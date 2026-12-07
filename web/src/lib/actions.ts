@@ -1,3 +1,4 @@
+import { slotFree } from './waitlist';
 import { useMemo } from 'react';
 import { useApp } from './app';
 import { useRows } from './db';
@@ -35,8 +36,11 @@ export function useActionItems() {
   const { data: labs = [] } = useRows<any>('lab_results', { select: 'id,patient_id,date,timepoint,values' }, clinical);
   const { data: notes = [] } = useRows<any>('doctor_notes', { select: 'patient_id,ref_kind,ref_key', filters: [['ref_kind', 'eq', 'lab']] }, clinical);
   const { data: tasks = [] } = useRows<any>('tasks', { filters: [['status', 'eq', 'open'], ['due', 'lte', tom]] }, F);
-  const { data: bals = [] } = useRows<any>('invoice_balances', { select: 'id,patient_id,item,discount,discount_status,date,balance' }, moneyOk);
-  const { data: pays = [] } = useRows<any>('payments', { select: 'invoice_id,date' }, moneyOk);
+  const { data: waits = [] } = useRows<any>('waitlist', { select: 'id,name,doctor_id,from_date,want_time,type,status', filters: [['status', 'eq', 'Waiting'], ['from_date', 'gte', T]] });
+  const { data: accts = [] } = useRows<any>('patient_accounts', { select: 'patient_id,balance' }, moneyOk);
+  const { data: pendD = [] } = useRows<any>('discounts', { filters: [['status', 'eq', 'Pending']] }, moneyOk);
+  const { data: invToday = [] } = useRows<any>('invoices', { select: 'id,patient_id,date', filters: [['date', 'eq', today()]] }, moneyOk);
+  const { data: pays = [] } = useRows<any>('payments', { select: 'invoice_id,patient_id,date' }, moneyOk);
   const { data: states = [] } = useRows<any>('action_state', {});
   const { data: closings = [] } = useRows<any>('day_closings', { select: 'date', filters: [['date', 'eq', T]] }, moneyOk && can('accounting'));
 
@@ -56,6 +60,7 @@ export function useActionItems() {
     if (R) {
       const nm = nowMin();
       appts.filter((a: any) => a.date === T && ['Booked', 'Confirmed'].includes(a.status)).forEach((a: any) => { const late = toMin(a.time) < nm; out.push({ id: 'ra-' + a.id, cat: 'Reception', pri: late ? 'high' : 'normal', title: late ? 'Late arrival' : 'Expected today', who: a.name, sub: `${hm(a.time)} · ${doc(a.doctor_id).name} · ${a.type}`, due: T + 'T' + a.time, age: late ? 'late ' + fmtMin(nm - toMin(a.time)) : 'at ' + hm(a.time), btn: 'Check in', go: '/reception', act: 'checkin', ref: a.id, phone: a.phone, wa: a.patient_id ? { kind: 'patient', id: a.patient_id } : a.lead_id ? { kind: 'lead', id: a.lead_id } : undefined }); });
+      waits.filter((w: any) => slotFree(w, appts)).forEach((w: any) => out.push({ id: 'wf-' + w.id, cat: 'Reception', pri: 'urgent', title: 'Slot freed for waiting patient', who: w.name, sub: `${w.type} · ${fdate(w.from_date)} at ${w.want_time} with ${doc(w.doctor_id).name}`, due: w.from_date + 'T' + w.want_time, age: w.from_date === T ? 'today' : fdate(w.from_date), btn: 'Book', go: w.type === 'Session' ? '/sessions?tab=wait' : '/appointments?tab=wait' }));
       appts.filter((a: any) => a.date === T && a.status === 'Arrived').forEach((a: any) => out.push({ id: 'rw-' + a.id, cat: 'Reception', pri: 'high', title: 'Waiting in clinic', who: a.name, sub: `Arrived for ${hm(a.time)} with ${doc(a.doctor_id).name}`, due: T + 'T' + a.time, age: 'since ' + hm(a.time), btn: 'Send in', go: '/reception', act: 'sendin', ref: a.id }));
       appts.filter((a: any) => a.date === tom && a.status === 'Booked').forEach((a: any) => out.push({ id: 'rc-' + a.id, cat: 'Reception', pri: 'normal', title: "Confirm tomorrow's appointment", who: a.name, sub: `${hm(a.time)} · ${doc(a.doctor_id).name} · send reminder`, due: tom + 'T' + a.time, age: 'tomorrow ' + hm(a.time), btn: 'Send reminder', go: '/appointments', act: 'confirm', ref: a.id, phone: a.phone, wa: a.patient_id ? { kind: 'patient', id: a.patient_id } : a.lead_id ? { kind: 'lead', id: a.lead_id } : undefined }));
       appts.filter((a: any) => a.status === 'No-show' && a.date <= T && daysBetween(a.date, T) <= 7 && !appts.some((b: any) => b.id !== a.id && ((b.patient_id && b.patient_id === a.patient_id) || (b.lead_id && b.lead_id === a.lead_id)) && b.date > a.date)).forEach((a: any) => out.push({ id: 'rn-' + a.id, cat: 'Reception', pri: 'normal', title: 'Rebook no-show', who: a.name, sub: `Missed ${a.type} on ${fdate(a.date)}`, due: a.date, age: daysBetween(a.date, T) + ' d ago', btn: 'Rebook', go: a.patient_id ? `/patients/${a.patient_id}?tab=appts` : a.lead_id ? `/leads/${a.lead_id}` : '/appointments', phone: a.phone }));
@@ -78,15 +83,18 @@ export function useActionItems() {
     if (F) tasks.filter((t: any) => !ownOnly || pat(t.patient_id).doctor_id === me?.doctor_id).forEach((t: any) => { const P = pat(t.patient_id); out.push({ id: 'ft-' + t.id, cat: 'Follow-up', pri: t.due < T ? (daysBetween(t.due, T) > 3 ? 'urgent' : 'high') : 'normal', title: t.type, who: P.name, sub: t.note || '', due: t.due, age: t.due < T ? daysBetween(t.due, T) + ' d late' : t.due === T ? 'due today' : 'due tomorrow', owner: t.owner_id, btn: 'Mark done', go: `/patients/${t.patient_id}?tab=appts`, act: 'taskdone', ref: t.id, phone: P.phone, wa: { kind: 'patient', id: t.patient_id } }); });
     if (S) pkgs.filter((ps: any) => { const x = pkgStats(ps); return x.left > 0 && !x.next && ps.status !== 'Cancelled' && daysBetween(ps.created || T, T) <= 180; }).forEach((ps: any) => { const x = pkgStats(ps); out.push({ id: 'ss-' + ps.id, cat: 'Sessions', pri: ps.type === 'Surgery' ? 'high' : 'normal', title: 'Book next ' + (ps.type === 'Surgery' ? 'surgery' : 'session'), who: pat(ps.patient_id).name, sub: `${svc(ps.service_id)} · ${x.left} left of ${ps.session_count || 1}`, due: ps.created || T, age: 'paid, not booked', btn: 'Book', go: `/patients/${ps.patient_id}?tab=treatment`, wa: { kind: 'patient', id: ps.patient_id } }); });
     if (moneyOk) {
-      if (role === 'admin' || role === 'subadmin') bals.filter((i: any) => i.discount_status === 'Pending').forEach((i: any) => out.push({ id: 'md-' + i.id, cat: 'Finance', pri: 'urgent', title: 'Approve discount', who: pat(i.patient_id).name, sub: `${i.id} · ${money(i.discount)} off ${i.item}`, due: i.date, age: ago(i.date), btn: 'Review', go: '/payments?tab=disc' }));
-      bals.filter((i: any) => +i.balance > 0 && i.date === T).forEach((i: any) => out.push({ id: 'mu-' + i.id, cat: 'Finance', pri: 'high', title: "Collect today's invoice", who: pat(i.patient_id).name, sub: `${i.item} · ${money(i.balance)} due`, due: i.date, age: 'today', btn: 'Collect', go: `/patients/${i.patient_id}?tab=billing` }));
-      bals.filter((i: any) => +i.balance > 0 && i.date < T).forEach((i: any) => { const last = pays.filter((p: any) => p.invoice_id === i.id).map((p: any) => p.date).sort().pop() || i.date; const d = daysBetween(last, T); if (d >= 30) out.push({ id: 'mi-' + i.id, cat: 'Finance', pri: d > 60 ? 'high' : 'normal', title: 'Installment overdue', who: pat(i.patient_id).name, sub: `${i.item} · ${money(i.balance)} left · last payment ${fdate(last)}`, due: last, age: d + ' d since payment', btn: 'Collect', go: `/patients/${i.patient_id}?tab=billing`, phone: pat(i.patient_id).phone, wa: { kind: 'patient', id: i.patient_id } }); });
+      if (role === 'admin' || role === 'subadmin') pendD.forEach((d: any) => out.push({ id: 'md-' + d.id, cat: 'Finance', pri: 'urgent', title: 'Approve discount', who: pat(d.patient_id).name, sub: `${money(d.amount)}${d.reason ? ' · ' + d.reason : ''}`, due: d.date, age: ago(d.date), btn: 'Review', go: '/payments?tab=disc' }));
+      accts.filter((a: any) => +a.balance > 0.5).forEach((a: any) => {
+        if (invToday.some((i: any) => i.patient_id === a.patient_id)) { out.push({ id: 'mu-' + a.patient_id, cat: 'Finance', pri: 'high', title: 'Collect payment', who: pat(a.patient_id).name, sub: `${money(a.balance)} on the account`, due: T, age: 'today', btn: 'Collect', go: `/patients/${a.patient_id}?tab=billing` }); return; }
+        const last = pays.filter((p: any) => p.patient_id === a.patient_id).map((p: any) => p.date).sort().pop(); const d = last ? daysBetween(last, T) : 999;
+        if (d >= 30) out.push({ id: 'mi-' + a.patient_id, cat: 'Finance', pri: d > 60 ? 'high' : 'normal', title: 'Balance not paid', who: pat(a.patient_id).name, sub: `${money(a.balance)} owed${last ? ' · last payment ' + fdate(last) : ''}`, due: last || T, age: last ? d + ' d since payment' : 'no payment yet', btn: 'Collect', go: `/patients/${a.patient_id}?tab=billing` });
+      });
       if (can('accounting') && !closings.length) { const h = new Date().getHours(); out.push({ id: 'mc-' + T, cat: 'Finance', pri: h >= 17 ? 'urgent' : 'normal', title: "Close today's cash drawer", who: '', sub: 'Count cash and close the day', due: T + 'T18:00', age: h >= 17 ? 'overdue' : 'at 18:00', btn: 'Close day', go: '/accounting?tab=closing' }); }
     }
     const nowIso = new Date().toISOString();
     out.forEach(x => { const st = states.find((z: any) => z.id === x.id); if (!st) return; if (st.assigned_to) x.owner = st.assigned_to; if (st.done_at) x.done = { t: st.done_at, by: st.done_by || '' }; if (st.snooze_until && st.snooze_until > nowIso) x.snoozed = st.snooze_until; });
     return out.sort(actSort);
-  }, [states, leads, calls, events, cbs, appts, pats, pkgs, preops, labs, notes, tasks, bals, pays, closings, L, R, F, S, clinical, moneyOk, role, me, ref, doc, ownOnly, T, tom]);
+  }, [states, leads, calls, events, cbs, appts, pats, pkgs, preops, labs, notes, tasks, waits, accts, pendD, invToday, pays, closings, L, R, F, S, clinical, moneyOk, role, me, ref, doc, ownOnly, T, tom]);
   return items;
 }
 export const actMine = (x: ActItem, me: { id: string; doctor_id?: string | null } | null) => { if (x.owner && x.owner.startsWith('d:')) return !me?.doctor_id || me.doctor_id === x.owner.slice(2); return !x.owner || x.owner === me?.id; };

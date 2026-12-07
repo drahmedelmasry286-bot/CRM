@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useUrlParam } from '../lib/urlparam';
 import { useApp } from '../lib/app';
 import { update, useInvalidate, useRows } from '../lib/db';
 import { ACTIVE } from '../lib/clinic';
@@ -11,7 +12,7 @@ import { AddServiceModal, BookModal, NewPatientModal } from '../components/modal
 import type { Appointment, Pkg } from '../lib/types';
 
 export default function Sessions() {
-  const [tab, setTab] = useState<'board' | 'pkgs' | 'sched' | 'wait' | 'appr'>('board'); const waitN = useWaitCount('session'); const [hm2, setHm2] = useState('');
+  const [tab, setTab] = useState<'board' | 'pkgs' | 'sched' | 'wait' | 'appr'>('board'); useUrlParam('tab', v => setTab(v as any)); const waitN = useWaitCount('session'); const [hm2, setHm2] = useState('');
   const { ref: R0 } = useApp(); const lowStock = (R0.materials || []).filter((m: any) => +m.stock <= +m.min_stock).length;
   const { data: pkgs = [] } = useRows<Pkg>('packages', { order: [['created', false]] });
   const { data: appts = [] } = useRows<Appointment>('appointments', { select: 'id,package_id,status,date' });

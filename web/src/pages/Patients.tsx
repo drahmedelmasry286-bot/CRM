@@ -15,7 +15,7 @@ export default function Patients() {
   const { data: pkgs = [] } = useRows<Pkg>('packages', { select: 'id,patient_id,type,status' });
   const { data: tasks = [] } = useRows<Task>('tasks', { select: 'id,patient_id,due,type,status', filters: [['status', 'eq', 'open']] });
   const { data: inb = [] } = useRows('inbody', { select: 'patient_id,date,weight', order: [['date']] });
-  const { data: bal = [] } = useRows('invoice_balances', { select: 'patient_id,balance' }, money);
+  const { data: bal = [] } = useRows('patient_accounts', { select: 'patient_id,balance' }, money);
   const [chip, setChip] = useState('all'); const [q, setQ] = useState(''); const [dc, setDc] = useState(role === 'doctor' && me?.doctor_id ? me.doctor_id : ''); const [opened, setOpened] = useState('all'); const [add, setAdd] = useState(false);
   const rows = useMemo(() => (pats || []).map(p => {
     const st = patStage(p, appts, pkgs), w = inb.filter((x: any) => x.patient_id === p.id), cur = w[w.length - 1], pre = st.op ? (w.filter((x: any) => x.date <= st.op!.date).pop() || w[0]) : w[0];

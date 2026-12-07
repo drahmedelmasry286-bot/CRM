@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useApp } from '../lib/app';
 import { fetchRows, insert, insertMany, newId, update, useInvalidate } from '../lib/db';
-import { freeTimes, KINDS, kindOfType, schedFor } from '../lib/clinic';
+import { freeTimes, KINDS, kindOfType, schedFor, PAT_STAGES } from '../lib/clinic';
 import { addDays, fdate, hm, money, nf, today } from '../lib/format';
 import type { Appointment, Invoice, Patient } from '../lib/types';
 import { ApptPill, Avatar, Field, Icon, Modal } from './ui';
@@ -77,7 +77,7 @@ export function ApptModal({ id, onClose }: { id: string; onClose: () => void }) 
 export function NewPatientModal({ initial = '', onClose, onCreated, leadId, formId }: { initial?: string; onClose: () => void; onCreated?: (p: Patient) => void; leadId?: string; formId?: string }) {
   const { ref, me, toast, log } = useApp(); const inv = useInvalidate();
   const ph = /^[\d+ ]{6,}$/.test(initial);
-  const [f, setF] = useState<any>({ name: ph ? '' : initial, phone: ph ? initial : '', gender: 'Female', dob: '', national_id: '', address: '', source: '', doctor_id: ref.doctors[0]?.id || '', height: '', weight: '', blood: '', allergies: 'None', chronic: 'None' });
+  const [f, setF] = useState<any>({ name: ph ? '' : initial, phone: ph ? initial : '', gender: 'Female', dob: '', national_id: '', address: '', source: '', doctor_id: '', stage: '', height: '', weight: '', blood: '', allergies: 'None', chronic: 'None' });
   const [forms, setForms] = useState<any[]>([]); const [busy, setBusy] = useState(false);
   const set = (k: string, v: any) => setF((x: any) => ({ ...x, [k]: v }));
   useEffect(() => { (async () => {
@@ -92,13 +92,15 @@ export function NewPatientModal({ initial = '', onClose, onCreated, leadId, form
     if (!f.name.trim() || !f.phone.trim()) return toast('Name and mobile are required', 'err');
     if (!/^01[0125]\d{8}$/.test(f.phone.replace(/\s/g, ''))) return toast('Enter an Egyptian mobile number, e.g. 01012345678', 'err');
     if (!f.source.trim()) return toast('Where did the patient hear about us?', 'err');
+    if (!f.stage) return toast('Choose the patient\'s stage', 'err');
+    if (!f.doctor_id) return toast('Choose the doctor', 'err');
     setBusy(true);
     try {
       const { data: dup } = await supabase.from('patients').select('id,name').eq('phone', f.phone.trim()).maybeSingle();
       if (dup) { toast(`A file already exists for this number: ${dup.name}`, 'err'); setBusy(false); return; }
       const { count } = await supabase.from('patients').select('id', { count: 'exact', head: true });
       const fileNo = `${today().slice(0, 4)}-${String((count || 0) + 1001).slice(-4)}`;
-      const p = await insert<Patient>('patients', { id: newId('P'), file_no: fileNo, name: f.name.trim(), phone: f.phone.trim(), gender: f.gender, dob: f.dob || null, national_id: f.national_id || null, address: f.address || null, source: f.source, doctor_id: f.doctor_id || null, lead_id: leadId || null, medical: { height: f.height, blood: f.blood, allergies: f.allergies, chronic: f.chronic }, intake: { ...(f.intake || {}), name: f.name, phone: f.phone }, questionnaire: {} });
+      const p = await insert<Patient>('patients', { id: newId('P'), file_no: fileNo, name: f.name.trim(), phone: f.phone.trim(), gender: f.gender, dob: f.dob || null, national_id: f.national_id || null, address: f.address || null, source: f.source, doctor_id: f.doctor_id || null, stage: f.stage, lead_id: leadId || null, medical: { height: f.height, blood: f.blood, allergies: f.allergies, chronic: f.chronic }, intake: { ...(f.intake || {}), name: f.name, phone: f.phone }, questionnaire: {} });
       if (f.weight) await insert('inbody', { id: newId('IB'), patient_id: p.id, date: today(), weight: +f.weight, data: {}, note: 'First visit' });
       if (f._form) await update('form_submissions', f._form, { status: 'used', patient_id: p.id, reviewed_by: me?.id || null, reviewed_at: new Date().toISOString() });
       if (leadId) { await update('leads', leadId, { patient_id: p.id, status: 'Attended' }); await insert('lead_events', { lead_id: leadId, type: 'status', text: `Patient file ${fileNo} opened`, by_name: me?.name }); }
@@ -116,7 +118,8 @@ export function NewPatientModal({ initial = '', onClose, onCreated, leadId, form
       <Field label="National ID"><input value={f.national_id} onChange={e => set('national_id', e.target.value)} /></Field>
       <Field label="Address"><input value={f.address} onChange={e => set('address', e.target.value)} /></Field>
       <Field label="Heard about us from"><input value={f.source} onChange={e => set('source', e.target.value)} placeholder="Facebook, friend, Google…" /></Field>
-      <Field label="Doctor"><select value={f.doctor_id} onChange={e => set('doctor_id', e.target.value)}>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
+      <Field label="Stage *"><select value={f.stage} onChange={e => set('stage', e.target.value)} aria-invalid={!f.stage || undefined}><option value="">Choose stage…</option>{PAT_STAGES.map(x => <option key={x}>{x}</option>)}</select></Field>
+      <Field label="Doctor *"><select value={f.doctor_id} onChange={e => set('doctor_id', e.target.value)}><option value="">Choose doctor…</option>{ref.doctors.filter(d => d.active).map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
       <Field label="Height (cm)"><input type="number" value={f.height} onChange={e => set('height', e.target.value)} /></Field>
       <Field label="Weight (kg)"><input type="number" value={f.weight} onChange={e => set('weight', e.target.value)} /></Field>
       <Field label="Blood group"><input value={f.blood} onChange={e => set('blood', e.target.value)} /></Field>
@@ -127,42 +130,7 @@ export function NewPatientModal({ initial = '', onClose, onCreated, leadId, form
 }
 
 /* ---------- collect payment ---------- */
-export function PayModal({ patientId, invoiceId, onClose }: { patientId?: string; invoiceId?: string; onClose: () => void }) {
-  const { ref, me, toast, log } = useApp(); const inv = useInvalidate();
-  const [invs, setInvs] = useState<(Invoice & { balance: number })[]>([]); const [sel, setSel] = useState(invoiceId || '');
-  const [amount, setAmount] = useState(''); const [method, setMethod] = useState(ref.methods.find(m => m.enabled)?.name || 'Cash'); const [bank, setBank] = useState(''); const [refNo, setRefNo] = useState(''); const [busy, setBusy] = useState(false);
-  useEffect(() => { (async () => {
-    let pid = patientId;
-    if (!pid && invoiceId) { const { data } = await supabase.from('invoices').select('patient_id').eq('id', invoiceId).single(); pid = data?.patient_id; }
-    const rows = await fetchRows<any>('invoice_balances', { filters: [['patient_id', 'eq', pid]], order: [['date', false]] });
-    const open = rows.filter(r => +r.balance > 0); setInvs(open);
-    const s = invoiceId || open[0]?.id || ''; setSel(s); const b = open.find(r => r.id === s); if (b) setAmount(String(b.balance));
-  })(); }, []);
-  const cur = invs.find(i => i.id === sel);
-  async function save() {
-    const amt = +amount; if (!cur) return toast('Nothing to pay', 'err'); if (!(amt > 0)) return toast('Enter the amount', 'err'); if (amt > +cur.balance + 0.01) return toast(`More than what is left (${money(cur.balance)})`, 'err');
-    setBusy(true);
-    try {
-      const rc = 'RC-' + Math.floor(10000 + Math.random() * 89999);
-      await insert('payments', { id: newId('PM'), invoice_id: cur.id, date: today(), amount: amt, method, bank: bank || null, ref: refNo || rc, by_name: me?.name });
-      // pay installments in order
-      const plan = await fetchRows<any>('installments', { filters: [['invoice_id', 'eq', cur.id]], order: [['k']] }); let left = amt;
-      for (const p of plan) { if (p.paid_on || left <= 0) continue; const need = +p.amount - +p.paid_part; const pay = Math.min(need, left); left -= pay; await update('installments', p.id, { paid_part: +p.paid_part + pay, paid_on: +p.paid_part + pay >= +p.amount ? today() : null }); }
-      log('Collected payment', `${money(amt)} · ${cur.id}`); inv('payments', 'invoices', 'invoice_balances', 'installments');
-      toast(`${money(amt)} received. Receipt ${refNo || rc}.`); onClose();
-    } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
-  }
-  return <Modal title="Collect payment" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy || !cur} onClick={save}>Save payment</button></>}>
-    {!invs.length ? <div className="empty small">Nothing is owed.</div> : <>
-      <Field label="For"><select value={sel} onChange={e => { setSel(e.target.value); const b = invs.find(r => r.id === e.target.value); if (b) setAmount(String(b.balance)); }}>{invs.map(i => <option key={i.id} value={i.id}>{i.item} · {fdate(i.date)} · {nf(i.balance)} left</option>)}</select></Field>
-      <div className="grid2">
-        <Field label="Amount (EGP)"><input type="number" value={amount} onChange={e => setAmount(e.target.value)} /></Field>
-        <Field label="Method"><select value={method} onChange={e => setMethod(e.target.value)}>{ref.methods.filter(m => m.enabled).map(m => <option key={m.name}>{m.name}</option>)}</select></Field>
-        {/bank|transfer|instapay/i.test(method) && <><Field label="Bank"><input value={bank} onChange={e => setBank(e.target.value)} /></Field><Field label="Transfer reference"><input value={refNo} onChange={e => setRefNo(e.target.value)} /></Field></>}
-      </div>
-    </>}
-  </Modal>;
-}
+export { PayModal } from './money';
 
 /* ---------- add session package or surgery ---------- */
 export function AddServiceModal({ patientId, type, onClose }: { patientId?: string; type?: string; onClose: () => void }) {

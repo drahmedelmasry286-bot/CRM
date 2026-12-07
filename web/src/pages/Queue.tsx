@@ -6,9 +6,11 @@ import { insert, insertMany, newId, update, useInvalidate, useRows } from '../li
 import { docHours, kindOfType, labFlag, qKind, type Kind } from '../lib/clinic';
 import { addDays, age, bmi, daysBetween, fdate, fromMin, hm, nowMin, toMin, today } from '../lib/format';
 import { lineChart } from '../lib/charts';
+import { chargeVisit } from '../lib/ledger';
 import { ApptPill, Avatar, Field, Icon, Modal } from '../components/ui';
 import { AddServiceModal } from '../components/modals';
 import { RxModal } from './PatientFile';
+import { DayPick } from '../components/DayPick';
 import type { Appointment, Patient } from '../lib/types';
 
 const minsSince = (t?: string | null) => t ? Math.max(0, Math.round((Date.now() - Date.parse(t)) / 6e4)) : 0;
@@ -20,9 +22,9 @@ export default function Queue() {
   const own = cap('own.only') && !!me?.doctor_id;
   const [dId, setDId] = useState(me?.doctor_id || ref.doctors[0]?.id || ''); const [k, setKS] = useState<Kind>(QK); const setK = (x: Kind) => { QK = x; setKS(x); setSel(null); };
   const [sel, setSel] = useState<string | null>(null); const [modal, setModal] = useState<'' | 'delay' | 'finish'>('');
-  const D = doc(dId); const T = today();
+  const D = doc(dId); const [T, setT] = useState(today());
   const { data: appts = [] } = useRows<Appointment>('appointments', { filters: [['date', 'eq', T], ['doctor_id', 'eq', dId]], order: [['time']] });
-  const { data: evs = [] } = useRows<any>('appointment_events', { filters: [['t', 'gte', T + 'T00:00:00']] });
+  const { data: evs = [] } = useRows<any>('appointment_events', { filters: [['t', 'gte', T + 'T00:00:00'], ['t', 'lte', T + 'T23:59:59']] });
   const { data: delays = [] } = useRows<any>('doctor_delays', { filters: [['date', 'eq', T], ['doctor_id', 'eq', dId]] });
   const { data: pats = [] } = useRows<any>('patients', { select: 'id,medical', filters: [['id', 'in', [...new Set(appts.map(a => a.patient_id).filter(Boolean))]]] }, appts.length > 0);
   const { data: firsts = [] } = useRows<any>('appointments', { select: 'patient_id,date', filters: [['status', 'eq', 'Done'], ['date', 'lt', T]] });
@@ -37,7 +39,7 @@ export default function Queue() {
   const isFirst = (a: Appointment) => !a.patient_id || !firsts.some((x: any) => x.patient_id === a.patient_id);
   const allergy = (a: Appointment) => { const m = pats.find((p: any) => p.id === a.patient_id)?.medical; return m?.allergies && !/^none$/i.test(m.allergies) ? m.allergies : ''; };
   const h = docHours(D, T, k);
-  async function setStatus(a: Appointment, status: string, text: string) { try { await update('appointments', a.id, { status, ...(status === 'With doctor' && !a.room_id ? { room_id: ref.rooms.find(r => r.doctor_id === dId && r.type === 'Consultation')?.id || null } : {}) }); await insert('appointment_events', { appointment_id: a.id, text, by_name: me?.name }); log(text, a.name); inv('appointments', 'appointment_events'); } catch (e: any) { toast(e.message, 'err'); } }
+  async function setStatus(a: Appointment, status: string, text: string) { try { if (['With doctor', 'Done'].includes(status)) chargeVisit(a, ref); await update('appointments', a.id, { status, ...(status === 'With doctor' && !a.room_id ? { room_id: ref.rooms.find(r => r.doctor_id === dId && r.type === 'Consultation')?.id || null } : {}) }); await insert('appointment_events', { appointment_id: a.id, text, by_name: me?.name }); log(text, a.name); inv('appointments', 'appointment_events'); } catch (e: any) { toast(e.message, 'err'); } }
   const callNext = async () => { const w = wait[0]; if (!w) return toast('No one is waiting', 'err'); await setStatus(w, 'With doctor', 'Sent in to the doctor'); setSel(w.id); toast(`Calling ${w.name} · reception screen updated`); };
   const item = (a: Appointment, kind: string) => { const w = minsSince(evAt(a, /Checked in/));
     const sub = kind === 'wait' ? <span className={w > 20 ? 'tbad' : ''}>waiting {tmr(w)}</span> : kind === 'now' ? <>in room {tmr(minsSince(evAt(a, /Sent in/)))}</> : kind === 'later' ? (toMin(a.time) < nowMin() ? <span className="tbad">not arrived</span> : <>in {tmr(toMin(a.time) - nowMin())}</>) : a.status === 'No-show' ? 'no-show' : 'done';
@@ -46,7 +48,7 @@ export default function Queue() {
   return <div>
     <div className="qtop card">
       <div className="row" style={{ gap: 12, flex: 1, minWidth: 0 }}><Avatar name={D.name} size={40} /><div><b style={{ fontSize: 16 }}>{D.name}</b><div className="small muted">{fdate(T)} · {h ? `${fromMin(Math.round(h[0] * 60))}–${fromMin(Math.round(h[1] * 60))}` : 'Day off'}{dl > 0 && <> · <span className="tbad">{dl} min late</span></>}</div></div>
-        {!own && <select style={{ width: 'auto' }} value={dId} onChange={e => { setDId(e.target.value); setSel(null); }} aria-label="Doctor">{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}</div>
+        {!own && <select style={{ width: 'auto' }} value={dId} onChange={e => { setDId(e.target.value); setSel(null); }} aria-label="Doctor">{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}<DayPick value={T} onChange={x => { setT(x); setSel(null); }} /></div>
       <div className="qstat"><div><b>{done.filter(a => a.status === 'Done').length}<small>/{all.length}</small></b><span>seen</span></div><div><b className={wait.length ? 'tw' : ''}>{wait.length}</b><span>waiting</span></div><div><b>{later.length}</b><span>to come</span></div><div><b>{avgD}<small>m</small></b><span>avg visit</span></div><div><b>{finish}</b><span>finish</span></div></div>
       <div className="row" style={{ gap: 8 }}><button className="btn" onClick={() => setModal('delay')}><Icon n="clock" />Running late</button><button className="btn pri" disabled={!wait.length} onClick={callNext}><Icon n="arrow" />Call next{wait.length ? ' · ' + wait[0].name.split(' ')[0] : ''}</button></div>
     </div>

@@ -55,8 +55,12 @@ export function patStage(p: Patient, appts: Appointment[], pkgs: Pkg[]) {
   if (done) return { key: 'post', label: 'Post-op', cls: 'p-good', op: done };
   const booked = surg.find(a => ACTIVE.includes(a.status)) || pkgs.find(k => k.patient_id === p.id && k.type === 'Surgery' && k.status === 'Active');
   if (booked) return { key: 'pre', label: 'Surgery booked', cls: 'p-info', op: null as Appointment | null };
-  return { key: 'consult', label: 'Consultation', cls: 'p-info', op: null as Appointment | null };
+  const lb = p.stage || 'Consultation';
+  return { key: STAGE_KEY[lb] || 'consult', label: lb, cls: lb === 'Post-op' ? 'p-good' : lb === 'Pre-op' ? 'p-warn' : 'p-info', op: null as Appointment | null };
 }
+/** Stages reception picks when opening a file. Surgery booked / Post-op are also set automatically from surgeries. */
+export const PAT_STAGES = ['Consultation', 'Follow-up', 'Sessions', 'Pre-op', 'Post-op'];
+const STAGE_KEY: Record<string, string> = { Consultation: 'consult', 'Follow-up': 'follow', Sessions: 'sessions', 'Pre-op': 'pre', 'Post-op': 'post' };
 export const nextVisit = (pid: string, appts: Appointment[]) => appts.filter(a => a.patient_id === pid && a.date >= today() && ACTIVE.includes(a.status)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0];
 // ---------- labs ----------
 export function labRange(t: LabTest, gender?: string | null) { const f = gender === 'Female'; return { lo: f && t.lo_f != null ? t.lo_f : t.lo, hi: f && t.hi_f != null ? t.hi_f : t.hi }; }
