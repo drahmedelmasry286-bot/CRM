@@ -53,8 +53,8 @@ export default function Reception() {
             <div className="rc2-s"><span className={'pill ' + sl[1]}>{sl[0]}</span></div>
             <div className="rc2-a">
               {s === 'arrive' && isToday && <button className="btn sm pri" onClick={() => act(a, 'Arrived', 'Checked in')}><Icon n="check" s={13} />Check in</button>}
-              {s === 'wait' && <select className="btn sm" style={{ width: 'auto' }} value="" onChange={e => e.target.value && act(a, 'With doctor', 'Sent in to doctor', { room_id: e.target.value })}><option value="">Send in to…</option>{ref.rooms.filter(r => !busyRooms.has(r.id)).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}
-              {['wait', 'settle'].includes(s) && moneyOk && owes(a.patient_id) > 0 && <button className={'btn sm ' + (s === 'settle' ? 'pri' : '')} onClick={() => setM({ k: 'pay', pid: a.patient_id })}>Collect {nf(owes(a.patient_id))} EGP</button>}
+              {s === 'wait' && <select className="rc2-send" value="" aria-label="Send in to a room" onChange={e => e.target.value && act(a, 'With doctor', 'Sent in to doctor', { room_id: e.target.value })}><option value="">Send in…</option>{ref.rooms.filter(r => r.type !== 'Surgery' && !busyRooms.has(r.id) && (!a.branch_id || !r.branch_id || r.branch_id === a.branch_id) && (!(r.doctors || []).length || (r.doctors || []).includes(a.doctor_id || ''))).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}
+              {['wait', 'settle'].includes(s) && moneyOk && owes(a.patient_id) > 0 && <button className={'btn sm ' + (s === 'settle' ? 'pri' : '')} onClick={() => setM({ k: 'pay', pid: a.patient_id })} title={`Collect ${nf(owes(a.patient_id))} EGP`}><Icon n="money" s={13} />Collect {nf(owes(a.patient_id))}</button>}
               <button className="iconbtn sm" aria-label="More" onClick={() => setM({ k: 'appt', id: a.id })}><Icon n="more" s={15} /></button>
             </div></div>; })}
           {!L.length && <div className="empty">Nothing here</div>}</div>

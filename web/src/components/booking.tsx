@@ -1,7 +1,7 @@
 // Booking flows:
 //  - Appointment: patient → branch → doctor → service (Consultation / Follow-up) → free room → day & time
 //  - Session:     patient → one of their created sessions → branch → doctor → free room → day & time
-//  - Create sessions: patient → session type → how many → price / payment (no booking)
+//  - Create sessions: patient → doctor → session type → how many → optional discount (no booking; price comes from the price list)
 //  - Surgery:     patient → surgery → doctor → hospital → day & time (no branch, no room)
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
@@ -146,7 +146,7 @@ export function BookFlowModal({ o, onClose, onBooked }: { o: FlowOpts; onClose: 
   const N = (() => { const order = ['patient', ...(isS ? ['pkg'] : []), ...(ref.branches.length ? ['branch'] : []), ...(isS ? ['doctor'] : ['doctor', 'service']), 'room', 'time']; return (k: string) => order.indexOf(k) + 1; })();
   const branchStep = ref.branches.length > 0 && <Step n={N('branch')} t="Branch" done={bname}><Chips value={branch} onChange={b => { setBranch(b); setTime(''); }} items={ref.branches.filter(b => b.active).map(b => ({ id: b.id, name: b.name, sub: b.address || undefined }))} /></Step>;
   const docStep = <Step n={N('doctor')} t="Doctor" done={d?.name}>{needBranch ? <div className="bk-empty">Choose the branch first</div> : <Chips value={docId} onChange={x => { setDocId(x); setTime(''); }} empty="No doctor works at this branch for this service" items={doctors.map(x => ({ id: x.id, name: x.name, sub: x.specs.map(s => ref.specs.find(y => y.id === s)?.name).filter(Boolean).slice(0, 2).join(', ') }))} />}</Step>;
-  const svcStep = isS ? null : <Step n={N('service')} t="Service" done={svcName}><Chips value={svc} onChange={x => { setSvc(x); setTime(''); }} items={services.map(s => ({ id: s.id, name: s.name, sub: nf(s.price) + ' EGP' }))} empty="No consultation / follow-up services. Add them in Settings › Sessions, surgeries & prices." /></Step>;
+  const svcStep = isS ? null : <Step n={N('service')} t="Service" done={svcName}><Chips value={svc} onChange={x => { setSvc(x); setTime(''); }} items={services.map(s => ({ id: s.id, name: s.name }))} empty="No consultation / follow-up services. Add them in Settings › Sessions, surgeries & prices." /></Step>;
   return <Modal wide title={o.rescheduleId ? (isS ? 'Reschedule session' : 'Reschedule appointment') : isS ? 'Book a session' : 'Book an appointment'} onClose={onClose}
     footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy || !time} onClick={save}>{time ? `${o.rescheduleId ? 'Move to' : 'Book'} ${fdate(date)} · ${time}` : 'Pick a time'}</button></>}>
     <Step n={1} t="Patient" done={person?.name}><PersonPicker value={person} onChange={setPerson} allowLeads={!isS} onNew={q => setShowNew(q)} /></Step>
@@ -170,19 +170,26 @@ export function BookFlowModal({ o, onClose, onBooked }: { o: FlowOpts; onClose: 
   </Modal>;
 }
 
+/** A discount typed while creating sessions / a surgery: counts right away for admin, otherwise waits for approval. */
+async function addDiscountRow(pid: string, amount: number, item: string, me: any, role: string | null) {
+  if (!(amount > 0)) return;
+  const admin = role === 'admin' || role === 'subadmin';
+  await insert('discounts', { id: newId('DS'), patient_id: pid, date: today(), amount, reason: 'Discount on ' + item, status: admin ? 'Approved' : 'Pending', by_name: me?.name, ...(admin ? { decided_by: me?.name, decided_at: new Date().toISOString() } : {}) });
+}
+
 /* ---------------- create sessions (no booking) ---------------- */
 export function CreateSessionsModal({ patientId, onClose, onBook }: { patientId?: string; onClose: () => void; onBook?: (pkgId: string, patientId: string) => void }) {
-  const { ref, toast, log } = useApp(); const inv = useInvalidate();
+  const { ref, me, role, toast, log } = useApp(); const inv = useInvalidate();
   const [person, setPerson] = useState<Person | null>(null);
   const list = ref.services.filter(s => s.active && s.type !== 'Surgery' && s.type !== 'Visit');
   const [sid, setSid] = useState(list[0]?.id || ''); const s = ref.services.find(x => x.id === sid);
   const per = s ? +s.price / (s.session_count || 1) : 0;
-  const [count, setCount] = useState(String(s?.session_count || 1)); const [price, setPrice] = useState(''); const [docId, setDocId] = useState('');
+  const [count, setCount] = useState(String(s?.session_count || 1)); const [disc, setDisc] = useState(''); const [docId, setDocId] = useState('');
   const [busy, setBusy] = useState(false); const [made, setMade] = useState<{ id: string; pid: string } | null>(null);
   useEffect(() => { if (patientId) loadPerson({ patientId }).then(p => p && setPerson(p)); }, []);
-  useEffect(() => { setCount(String(s?.session_count || 1)); setPrice(''); }, [sid]);
+  useEffect(() => { setCount(String(s?.session_count || 1)); }, [sid]);
   const n = Math.max(1, Math.min(100, Math.round(+count || 1)));
-  const total = price !== '' ? +price : Math.round(per * n);
+  const total = Math.round(per * n);
   const docs = ref.doctors.filter(d => d.active && list.some(x => does(d, x)));
   const dd = docId ? ref.doctors.find(x => x.id === docId) : undefined; const mineList = list.filter(x => !dd || does(dd, x));
   useEffect(() => { if (!mineList.some(x => x.id === sid)) setSid(mineList[0]?.id || ''); }, [docId]);
@@ -193,35 +200,37 @@ export function CreateSessionsModal({ patientId, onClose, onBook }: { patientId?
       const name = `${s.name}${n !== s.session_count ? ` · ${n} sessions` : ''}`;
       const invRow = await insert<Invoice>('invoices', { id: 'INV-' + Date.now().toString(36).toUpperCase().slice(-6), patient_id: person.id, item: name, doctor_id: docId || null, price: total, discount: 0, discount_status: 'None', date: today() });
       const pk = await insert<any>('packages', { id: newId('PS'), patient_id: person.id, service_id: s.id, type: 'Session', spec: s.spec, doctor_id: docId || null, session_count: n, price: total, invoice_id: invRow.id, status: 'Active', approval: 'Not needed' });
-      log('Created sessions', `${person.name} · ${n} × ${s.name}`); inv('invoices', 'packages', 'invoice_balances', 'installments');
+      await addDiscountRow(person.id, +disc, name, me, role);
+      log('Created sessions', `${person.name} · ${n} × ${s.name}`); inv('invoices', 'packages', 'invoice_balances', 'installments', 'discounts', 'patient_accounts');
       toast(`${n} ${s.name} session${n > 1 ? 's' : ''} created for ${person.name}`); setMade({ id: pk.id, pid: person.id });
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   }
   if (made) return <Modal title="Sessions created" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Done</button>{onBook && <button className="btn pri" onClick={() => onBook(made.id, made.pid)}><Icon n="calendar" s={15} /> Book the first session</button>}</>}>
     <div className="bk-done"><div className="pf-tick">✓</div><p><b>{n} × {s?.name}</b> created for <b>{person?.name}</b>. Book each session whenever the patient is ready, from <b>Book session</b>.</p></div>
   </Modal>;
-  return <Modal wide title="Create sessions" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={save}>Create {n} session{n > 1 ? 's' : ''} · {money(total)}</button></>}>
+  return <Modal wide title="Create sessions" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={save}>Create {n} session{n > 1 ? 's' : ''}</button></>}>
     <p className="small muted" style={{ marginTop: 0 }}>Creates the sessions and adds their price to the patient's account. Each session is booked later, one by one.</p>
     <Step n={1} t="Patient" done={person?.name}><PersonPicker value={person} onChange={setPerson} allowLeads={false} /></Step>
     <Step n={2} t="Doctor" done={dd?.name || 'Any doctor'}><Chips value={docId || '_any'} onChange={x => setDocId(x === '_any' ? '' : x)} items={[{ id: '_any', name: 'Any doctor', sub: 'all session types' }, ...docs.map(x => ({ id: x.id, name: x.name, sub: list.filter(y => does(x, y)).length + ' session types' }))]} /></Step>
-    <Step n={3} t="Session type" done={s?.name}><Chips value={sid} onChange={setSid} items={mineList.map(x => ({ id: x.id, name: x.name, sub: `${nf(x.price)} EGP${x.session_count > 1 ? ` · ${x.session_count} sessions` : ''}` }))} empty="No session services. Add them in Settings › Sessions, surgeries & prices." /></Step>
-    <Step n={4} t="Number & price">
+    <Step n={3} t="Session type" done={s?.name}><Chips value={sid} onChange={setSid} items={mineList.map(x => ({ id: x.id, name: x.name, sub: x.session_count > 1 ? `${x.session_count} sessions` : '1 session' }))} empty="No session services. Add them in Settings › Sessions, surgeries & prices." /></Step>
+    <Step n={4} t="Number & discount">
       <div className="grid2">
-        <Field label="Number of sessions"><input type="number" min={1} max={100} value={count} onChange={e => { setCount(e.target.value); setPrice(''); }} /></Field>
-        <Field label="Total price (EGP)" hint={per ? `${nf(Math.round(per))} EGP per session` : undefined}><input type="number" value={price !== '' ? price : String(total)} onChange={e => setPrice(e.target.value)} /></Field>
+        <Field label="Number of sessions"><input type="number" min={1} max={100} value={count} onChange={e => setCount(e.target.value)} /></Field>
+        <Field label="Discount (EGP)" hint={role === 'admin' || role === 'subadmin' ? 'optional' : 'optional · counts after admin approval'}><input type="number" min={0} value={disc} onChange={e => setDisc(e.target.value)} placeholder="0" /></Field>
       </div>
+      <p className="small muted" style={{ margin: '8px 2px 0' }}>The price comes from the price list and goes on the patient's account.</p>
     </Step>
   </Modal>;
 }
 
 /* ---------------- surgery: doctor, hospital, date ---------------- */
 export function SurgeryModal({ patientId, rescheduleId, packageId, onClose }: { patientId?: string; rescheduleId?: string; packageId?: string; onClose: () => void }) {
-  const { ref, me, toast, log, doc } = useApp(); const inv = useInvalidate();
+  const { ref, me, role, toast, log, doc } = useApp(); const inv = useInvalidate();
   const [person, setPerson] = useState<Person | null>(null); const [orig, setOrig] = useState<Appointment | null>(null);
   const list = ref.services.filter(s => s.active && s.type === 'Surgery');
   const [sid, setSid] = useState(''); const s = ref.services.find(x => x.id === sid);
   const [docId, setDocId] = useState(''); const [hosp, setHosp] = useState(ref.hospitals.length === 1 ? ref.hospitals[0].id : '');
-  const [later, setLater] = useState(false);
+  const [later, setLater] = useState(false); const [disc, setDisc] = useState('');
   const [date, setDate] = useState(''); const [time, setTime] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => { (async () => {
     if (rescheduleId) { const { data } = await supabase.from('appointments').select('*').eq('id', rescheduleId).single(); if (data) { setOrig(data); setDocId(data.doctor_id || ''); setHosp(data.hospital_id || ''); setSid(data.service_id || ''); const p = await loadPerson({ patientId: data.patient_id }); p && setPerson(p); } }
@@ -255,27 +264,29 @@ export function SurgeryModal({ patientId, rescheduleId, packageId, onClose }: { 
         log('Booked surgery date', `${person.name} · ${date} ${time}`); inv('appointments', 'appointment_events'); toast(`Surgery booked on ${fdate(date)} at ${time}`); onClose(); return;
       }
       const invRow = await insert<Invoice>('invoices', { id: 'INV-' + Date.now().toString(36).toUpperCase().slice(-6), patient_id: person.id, item: s!.name, doctor_id: docId, price: s!.price, discount: 0, discount_status: 'None', date: today() });
+      await addDiscountRow(person.id, +disc, s!.name, me, role);
       const pk = await insert<any>('packages', { id: newId('PS'), patient_id: person.id, service_id: s!.id, type: 'Surgery', spec: s!.spec, doctor_id: docId, session_count: 1, price: s!.price, invoice_id: invRow.id, status: 'Active', approval: 'Pending' });
       if (!later) {
         const A = await insert<Appointment>('appointments', { id: newId('A'), date, time, doctor_id: docId, spec: s!.spec || null, patient_id: person.id, name: person.name, phone: person.phone, status: 'Booked', type: 'Surgery', room_id: null, package_id: pk.id, hospital_id: hosp || null, service_id: s!.id });
         await insert('appointment_events', { appointment_id: A.id, text: `Surgery booked${hn ? ' at ' + hn : ''}`, by_name: me?.name });
         await insert('wa_log', { to_name: person.name, template: 'Booking confirmation', status: 'Queued' });
       }
-      log('Created surgery', `${person.name} · ${s!.name}${hn ? ' · ' + hn : ''}${later ? '' : ` · ${date} ${time}`}`); inv('invoices', 'packages', 'invoice_balances', 'installments', 'appointments', 'appointment_events');
+      log('Created surgery', `${person.name} · ${s!.name}${hn ? ' · ' + hn : ''}${later ? '' : ` · ${date} ${time}`}`); inv('invoices', 'packages', 'invoice_balances', 'installments', 'appointments', 'appointment_events', 'discounts', 'patient_accounts');
       toast(later ? `${s!.name} created for ${person.name}. Set the date when it's confirmed.` : `${s!.name} for ${person.name} on ${fdate(date)} at ${time}${hn ? ' · ' + hn : ''}`); onClose();
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   }
   return <Modal wide title={rescheduleId ? 'Reschedule surgery' : packageId ? 'Book surgery date' : 'Create surgery'} onClose={onClose}
     footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy || (!later && !time)} onClick={save}>{fixed ? (time ? `${rescheduleId ? 'Move to' : 'Book'} ${fdate(date)} · ${time}` : 'Pick a time') : later ? 'Create surgery' : time ? `Create · ${fdate(date)} ${time}` : 'Pick a time'}</button></>}>
     <Step n={1} t="Patient" done={person?.name}>{fixed ? <div className="bk-fixed">{person?.name}</div> : <PersonPicker value={person} onChange={setPerson} allowLeads={false} />}</Step>
-    <Step n={2} t="Surgery" done={s?.name}>{fixed ? <div className="bk-fixed">{s?.name || orig?.type}</div> : <Chips value={sid} onChange={setSid} items={list.map(x => ({ id: x.id, name: x.name, sub: nf(x.price) + ' EGP' }))} empty="No surgeries in the price list. Add them in Settings." />}</Step>
+    <Step n={2} t="Surgery" done={s?.name}>{fixed ? <div className="bk-fixed">{s?.name || orig?.type}</div> : <Chips value={sid} onChange={setSid} items={list.map(x => ({ id: x.id, name: x.name }))} empty="No surgeries in the price list. Add them in Settings." />}</Step>
     <Step n={3} t="Doctor" done={d?.name}><Chips value={docId} onChange={x => { setDocId(x); setTime(''); }} items={docs.map(x => ({ id: x.id, name: x.name }))} empty="Choose the surgery first" /></Step>
     <Step n={4} t="Hospital" done={ref.hospitals.find(h => h.id === hosp)?.name}><Chips value={hosp} onChange={setHosp} items={ref.hospitals.filter(h => h.active).map(h => ({ id: h.id, name: h.name, sub: h.address || undefined }))} empty="No hospitals yet. Add them in Settings › Hospitals." /></Step>
     <Step n={5} t="Day & time" done={later ? 'Not set yet' : time ? `${fdate(date)} · ${time}` : undefined}>
       {!fixed && <div className="perseg" style={{ marginBottom: 10 }}><button className={!later ? 'on' : ''} onClick={() => setLater(false)}>Pick the date</button><button className={later ? 'on' : ''} onClick={() => setLater(true)}>Date not set yet</button></div>}
       {later ? <div className="bk-empty">The surgery is saved without a date. Book the date from Surgeries › To schedule when the hospital confirms.</div> : !ready ? <div className="bk-empty">Choose the patient, surgery and doctor to see the doctor's surgery days</div> : <DayTime {...free} date={date} setDate={setDate} time={time} setTime={setTime} empty={`${d?.name} has no free surgery times in the next 3 weeks. Set surgery days in Doctor schedules.`} />}
     </Step>
-    {!fixed && s && <div className="kvr tot" style={{ marginTop: 4 }}><span>{s.name} · added to the patient's account</span><b>{money(s.price)}</b></div>}
+    {!fixed && <Step n={6} t="Discount"><div className="grid2"><Field label="Discount (EGP)" hint={role === 'admin' || role === 'subadmin' ? 'optional' : 'optional · counts after admin approval'}><input type="number" min={0} value={disc} onChange={e => setDisc(e.target.value)} placeholder="0" /></Field></div>
+      <p className="small muted" style={{ margin: '8px 2px 0' }}>The price comes from the price list and goes on the patient's account.</p></Step>}
   </Modal>;
 }
 

@@ -1647,3 +1647,9 @@ input[type=search]{border:1px solid var(--line);background:var(--surface);border
 .wl-want b{display:block;color:#8a5a00}.wl-want span{font-size:12.5px;color:#6a5a3a}
 /* avatars always centre their initials, whatever list they sit in */
 .av{display:inline-grid!important;place-items:center;text-align:center;line-height:1!important;padding:0!important;margin:0;white-space:nowrap;overflow:visible!important}
+/* reception row actions: keep them on one line, inside the card */
+.rc2r{grid-template-columns:62px minmax(180px,1.5fr) minmax(100px,1fr) 104px minmax(0,auto)}
+.rc2-a{flex-wrap:nowrap;white-space:nowrap}
+.rc2-a .btn{white-space:nowrap}
+.rc2-send{width:132px!important;height:34px;padding:0 28px 0 12px!important;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;font-size:13px;font-weight:600;color:#1e2a5a;cursor:pointer}
+@media (max-width:1280px){.rc2r{grid-template-columns:56px minmax(160px,1.4fr) minmax(80px,.8fr) 96px minmax(0,auto);gap:10px}}
