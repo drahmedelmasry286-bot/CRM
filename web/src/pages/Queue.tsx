@@ -12,6 +12,7 @@ import { AddServiceModal } from '../components/modals';
 import { RxModal } from './PatientFile';
 import { DayPick } from '../components/DayPick';
 import { DrRequestModal, DrRequests } from '../components/clinic2';
+import { AssignDietModal, DietSheetModal, canEditDiet } from '../components/diet';
 import { RouteChips } from '../components/journey';
 import { stepsOf, stepTo, whereIs, type Step } from '../lib/journey';
 import { PLink } from '../components/clinic2';
@@ -71,7 +72,8 @@ export default function Queue() {
 }
 
 function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx, money, nav }: { a: Appointment; steps: Step[]; evAt: (a: Appointment, re: RegExp) => string | undefined; isFirst: boolean; onCallIn: () => void; onFinish: () => void; canEdit: boolean; canRx: boolean; money: boolean; nav: (p: string) => void }) {
-  const { ref, room, clinical } = useApp(); const [rx, setRx] = useState(false); const [rq, setRq] = useState(false); const T = today();
+  const { ref, room, clinical, role } = useApp(); const [rx, setRx] = useState(false); const [rq, setRq] = useState(false); const [dt, setDt] = useState(''); const T = today();
+  const { data: diets = [] } = useRows<any>('patient_diets', { filters: [['patient_id', 'eq', a.patient_id || '_'], ['status', 'eq', 'Active']] }, !!a.patient_id); const diet = diets[0];
   const pid = a.patient_id || '';
   const { data: P } = useRows<Patient>('patients', { filters: [['id', 'eq', pid]] }, !!pid);
   const p = P?.[0];
@@ -89,7 +91,7 @@ function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx,
     <div className="muted small" style={{ marginTop: 4 }}>{p ? `${p.gender || ''}${p.dob ? ' · ' + age(p.dob) + ' years' : ''} · File ${p.file_no}` : 'No file yet · opens at check-in'} · {a.type} at {hm(a.time)}{room(a.room_id) ? ' · ' + room(a.room_id)!.name : ''}</div></div></div>;
   const acts = <div className="qs-acts">{st === 'Arrived' && <button className="btn pri" onClick={onCallIn}><Icon n="arrow" />Call in now</button>}
     {st === 'With doctor' && canEdit && <button className="btn pri" onClick={onFinish}><Icon n="check" />Finish visit</button>}
-    {p && canRx && <button className="btn" onClick={() => setRx(true)}><Icon n="file" />Prescription</button>}{p && canEdit && <button className="btn" onClick={() => setRq(true)}><Icon n="flag" />Request</button>}{p && <button className="btn" onClick={() => nav(`/patients/${p.id}`)}><Icon n="patients" />Full file</button>}</div>;
+    {p && canRx && <button className="btn" onClick={() => setRx(true)}><Icon n="file" />Prescription</button>}{p && canEdit && <button className="btn" onClick={() => setRq(true)}><Icon n="flag" />Request</button>}{p && canEditDiet(role) && <button className="btn" onClick={() => setDt(diet ? 'menu' : 'new')}><Icon n="pill" />Diet plan</button>}{p && <button className="btn" onClick={() => nav(`/patients/${p.id}`)}><Icon n="patients" />Full file</button>}</div>;
   if (!pid) { const L = lead?.[0]; return <div className="card qs">{head}{acts}<div className="qs-grid"><div className="qs-box"><h3>From the call center</h3>{L ? <dl className="kv"><dt>Came from</dt><dd>{L.source} · {L.campaign || '—'}</dd><dt>Goal</dt><dd>{L.form?.goal || '—'}</dd><dt>Weight</dt><dd>{L.form?.weight || '—'}</dd><dt>City</dt><dd>{L.form?.city || '—'}</dd></dl> : <div className="small muted">Walk-in, no lead record</div>}</div>
     <div className="qs-box"><h3>Before you start</h3><ul className="qs-list"><li>Intake form and questionnaire are filled at check-in</li><li>InBody is taken before the consultation</li><li>Use Finish visit to add the surgery or a plan</li></ul></div></div></div>; }
   if (!p) return <div className="card qs">{head}<div className="empty small">Loading…</div></div>;
@@ -124,10 +126,16 @@ function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx,
         <button className="lnk" style={{ marginTop: 8 }} onClick={() => nav(`/patients/${p.id}?tab=results`)}>All results →</button></div>
       <div className="qs-box"><h3>Last visit</h3>{notes[0] ? <div className="qnote" style={{ margin: 0 }}><span>{fdate(notes[0].t)} · {notes[0].by_name}</span>{notes[0].text}</div> : <div className="small muted">No notes yet</div>}
         <h3 style={{ marginTop: 14 }}>Treatment</h3>{pss.length ? pss.map((x: any) => { const s = pkStat(x); return <div key={x.id} className="qs-pk"><b>{svcName(x.service_id)}</b><span>{s.done}/{x.session_count || 1} done{s.left ? ' · ' + s.left + ' left' : ''}</span></div>; }) : <div className="small muted">No sessions or surgery</div>}
+        <h3 style={{ marginTop: 14 }}>Diet</h3>{diet ? <div className="qs-pk"><b>{diet.name}</b><span>since {fdate(diet.start_date)}{diet.plan?.calories ? ` · ${diet.plan.calories} kcal` : ''} · <button className="lnk" onClick={() => setDt('sheet')}>view</button></span></div> : <div className="small muted">No diet plan</div>}
         <h3 style={{ marginTop: 14 }}>Next appointment</h3>{nv ? <div className="small"><b>{fdate(nv.date)} · {hm(nv.time)}</b> · {nv.type}</div> : <div className="small muted">Not booked · reception books it at checkout</div>}</div>
     </div> : <div className="small muted" style={{ padding: 16 }}>Medical details are hidden for your role.</div>}
     <div style={{ marginTop: 12 }}><DrRequests pid={p.id} compact /></div>
     {rx && <RxModal P={p} onClose={() => setRx(false)} />}{rq && <DrRequestModal P={p} apptId={a.id} onClose={() => setRq(false)} />}
+    {dt === 'new' && <AssignDietModal P={p} onClose={() => setDt('')} />}{dt === 'edit' && diet && <AssignDietModal P={p} edit={diet} onClose={() => setDt('')} />}{dt === 'sheet' && diet && <DietSheetModal P={p} d={diet} onClose={() => setDt('')} />}
+    {dt === 'menu' && diet && <Modal title={'Diet plan · ' + p.name} onClose={() => setDt('')}><p style={{ marginTop: 0 }}>{p.name.split(' ')[0]} is on <b>{diet.name}</b> since {fdate(diet.start_date)}.</p><div className="bk-choose">
+      <button onClick={() => setDt('edit')}><Icon n="note" s={20} /><b>Edit this plan</b><span>Change meals, calories or rules for this patient</span></button>
+      <button onClick={() => setDt('new')}><Icon n="plus" s={20} /><b>Start the next diet</b><span>From a ready template; the current one ends</span></button>
+      <button onClick={() => setDt('sheet')}><Icon n="file" s={20} /><b>Print / WhatsApp</b><span>The diet sheet for the patient</span></button></div></Modal>}
     <span hidden>{String(money)}</span>
   </div>;
 }

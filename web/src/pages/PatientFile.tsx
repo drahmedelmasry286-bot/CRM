@@ -13,11 +13,12 @@ import { WaModal } from '../components/WaModal';
 import { SurgeryPanel } from '../components/surgery';
 import { BodyMap, PhotosView } from '../components/bodymap';
 import { PatientDiet } from '../components/diet';
+import { PkgTab } from '../components/pkgtab';
 import { DrRequestModal, DrRequests, EditPatientModal, PostsFeed, RxView, UsedUnused } from '../components/clinic2';
 import { PostopModal, PreopModal } from '../components/ClinicalForms';
 import type { Appointment, Installment, Invoice, LabTest, Patient, Payment, Pkg, Refund, Task } from '../lib/types';
 
-const TABS = [['overview', 'Overview'], ['appts', 'Bookings'], ['results', 'Results'], ['treatment', 'Treatment'], ['diet', 'Diet'], ['billing', 'Billing'], ['comments', 'Comments'], ['files', 'Files']] as const;
+const TABS = [['overview', 'Overview'], ['appts', 'Bookings'], ['pkgs', 'Sessions & surgeries'], ['results', 'Results'], ['treatment', 'Treatment'], ['diet', 'Diet'], ['billing', 'Billing'], ['comments', 'Comments'], ['files', 'Files']] as const;
 type TabK = typeof TABS[number][0];
 const Svg = ({ html }: { html: string }) => <div dangerouslySetInnerHTML={{ __html: html }} />;
 
@@ -68,6 +69,7 @@ export default function PatientFile() {
       {tab === 'billing' && moneyOk && <><UsedUnused P={P} /><Statement pid={P.id} name={P.name} /></>}
       {tab === 'comments' && <Comments P={P} />}
       {tab === 'diet' && <PatientDiet P={P} />}
+      {tab === 'pkgs' && <PkgTab P={P} />}
       {tab === 'files' && <Files P={P} />}
     </div>
     {modal === 'wa' && <WaModal name={P.name} phone={P.phone} vars={{ doctor: nv ? doc(nv.doctor_id).name : doc(P.doctor_id).name, date: nv ? fdate(nv.date) : '', time: nv ? hm(nv.time) : '', clinic: 'Dr. Ahmed El Masry clinic' }} onClose={() => setModal(null)} />}
