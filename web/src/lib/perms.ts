@@ -14,7 +14,7 @@ const ON: Record<string, string[]> = {
   drassist: ['patients.create', 'medical.view', 'medical.edit', 'phone.view', 'own.only', 'print'],
   nurse: ['medical.view', 'medical.edit', 'phone.view', 'print'], nurseassist: ['medical.view'],
   reception: ['patients.create', 'money.view', 'money.collect', 'phone.view', 'print'], agent: ['phone.view'],
-  supervisor: ['money.view', 'phone.view', 'leads.all', 'leads.assign', 'export'], accountant: ['money.view', 'money.collect', 'discount.approve', 'print', 'export'], marketing: ['leads.all', 'export'], forms: ['phone.view', 'print'],
+  supervisor: ['money.view', 'phone.view', 'leads.all', 'leads.assign', 'export'], accountant: ['money.view', 'money.collect', 'discount.approve', 'print', 'export'], marketing: ['leads.all', 'export'], forms: ['phone.view', 'print'], lab: ['medical.view', 'phone.view', 'print'],
 };
 export interface Perm { pages: Record<string, boolean>; caps: Record<string, boolean> }
 export function permDefaults(r: Role): Perm {

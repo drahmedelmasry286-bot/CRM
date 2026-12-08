@@ -11,6 +11,10 @@ import { ApptPill, Avatar, Field, Icon, Modal } from '../components/ui';
 import { AddServiceModal } from '../components/modals';
 import { RxModal } from './PatientFile';
 import { DayPick } from '../components/DayPick';
+import { DrRequestModal, DrRequests } from '../components/clinic2';
+import { RouteChips } from '../components/journey';
+import { stepsOf, stepTo, whereIs, type Step } from '../lib/journey';
+import { PLink } from '../components/clinic2';
 import type { Appointment, Patient } from '../lib/types';
 
 const minsSince = (t?: string | null) => t ? Math.max(0, Math.round((Date.now() - Date.parse(t)) / 6e4)) : 0;
@@ -24,7 +28,8 @@ export default function Queue() {
   const [sel, setSel] = useState<string | null>(null); const [modal, setModal] = useState<'' | 'delay' | 'finish'>('');
   const D = doc(dId); const [T, setT] = useState(today());
   const { data: appts = [] } = useRows<Appointment>('appointments', { filters: [['date', 'eq', T], ['doctor_id', 'eq', dId]], order: [['time']] });
-  const { data: evs = [] } = useRows<any>('appointment_events', { filters: [['t', 'gte', T + 'T00:00:00'], ['t', 'lte', T + 'T23:59:59']] });
+  const { data: evs = [] } = useRows<any>('appointment_events', { filters: [['t', 'gte', addDays(T, -1) + 'T18:00:00'], ['t', 'lte', addDays(T, 1) + 'T06:00:00']] });
+  const { data: vsteps = [] } = useRows<Step>('visit_steps', { filters: [['date', 'eq', T]] });
   const { data: delays = [] } = useRows<any>('doctor_delays', { filters: [['date', 'eq', T], ['doctor_id', 'eq', dId]] });
   const { data: pats = [] } = useRows<any>('patients', { select: 'id,medical', filters: [['id', 'in', [...new Set(appts.map(a => a.patient_id).filter(Boolean))]]] }, appts.length > 0);
   const { data: firsts = [] } = useRows<any>('appointments', { select: 'patient_id,date', filters: [['status', 'eq', 'Done'], ['date', 'lt', T]] });
@@ -39,10 +44,11 @@ export default function Queue() {
   const isFirst = (a: Appointment) => !a.patient_id || !firsts.some((x: any) => x.patient_id === a.patient_id);
   const allergy = (a: Appointment) => { const m = pats.find((p: any) => p.id === a.patient_id)?.medical; return m?.allergies && !/^none$/i.test(m.allergies) ? m.allergies : ''; };
   const h = docHours(D, T, k);
-  async function setStatus(a: Appointment, status: string, text: string) { try { if (['With doctor', 'Done'].includes(status)) chargeVisit(a, ref); await update('appointments', a.id, { status, ...(status === 'With doctor' && !a.room_id ? { room_id: ref.rooms.find(r => r.doctor_id === dId && r.type === 'Consultation')?.id || null } : {}) }); await insert('appointment_events', { appointment_id: a.id, text, by_name: me?.name }); log(text, a.name); inv('appointments', 'appointment_events'); } catch (e: any) { toast(e.message, 'err'); } }
+  async function setStatus(a: Appointment, status: string, text: string) { try { if (['With doctor', 'Done'].includes(status)) chargeVisit(a, ref); await update('appointments', a.id, { status, ...(status === 'With doctor' && !a.room_id ? { room_id: ref.rooms.find(r => r.doctor_id === dId && r.type === 'Consultation')?.id || null } : {}) }); await insert('appointment_events', { appointment_id: a.id, text, by_name: me?.name }); if (status === 'With doctor') await stepTo(a, 'doctor', 'In', me?.name); log(text, a.name); inv('appointments', 'appointment_events', 'visit_steps'); } catch (e: any) { toast(e.message, 'err'); } }
   const callNext = async () => { const w = wait[0]; if (!w) return toast('No one is waiting', 'err'); await setStatus(w, 'With doctor', 'Sent in to the doctor'); setSel(w.id); toast(`Calling ${w.name} · reception screen updated`); };
   const item = (a: Appointment, kind: string) => { const w = minsSince(evAt(a, /Checked in/));
-    const sub = kind === 'wait' ? <span className={w > 20 ? 'tbad' : ''}>waiting {tmr(w)}</span> : kind === 'now' ? <>in room {tmr(minsSince(evAt(a, /Sent in/)))}</> : kind === 'later' ? (toMin(a.time) < nowMin() ? <span className="tbad">not arrived</span> : <>in {tmr(toMin(a.time) - nowMin())}</>) : a.status === 'No-show' ? 'no-show' : 'done';
+    const loc = whereIs(stepsOf(vsteps, a.id));
+    const sub = kind === 'wait' ? (loc.step && loc.step.station !== 'doctor' ? <span className="tvio">{loc.text}</span> : <span className={w > 20 ? 'tbad' : ''}>waiting {tmr(w)}</span>) : kind === 'now' ? <>in room {tmr(minsSince(evAt(a, /Sent in/)))}</> : kind === 'later' ? (toMin(a.time) < nowMin() ? <span className="tbad">not arrived</span> : <>in {tmr(toMin(a.time) - nowMin())}</>) : a.status === 'No-show' ? 'no-show' : 'done';
     return <button key={a.id} className={'ql ' + (cur?.id === a.id ? 'on ' : '') + 'k-' + kind} onClick={() => setSel(a.id)}><b className="num">{hm(a.time)}</b><div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}><div className="ql-n">{a.name}{isFirst(a) && <> <i className="dotv" title="First visit" /></>}{allergy(a) && <> <i className="dotr" title="Allergy" /></>}</div><div className="small ell">{a.type}{a.spec ? ' · ' + (ref.specs.find(s => s.id === a.spec)?.name || '') : ''}</div><div className="small muted ell">{room(a.room_id)?.name ? room(a.room_id)!.name + ' · ' : ''}{sub}</div></div></button>; };
   const grp = (t: string, list: Appointment[], kind: string, emp: string) => <div className="qg"><div className="qg-h">{t}<span>{list.length}</span></div>{list.map(a => item(a, kind))}{!list.length && <div className="qg-e">{emp}</div>}</div>;
   return <div>
@@ -55,7 +61,7 @@ export default function Queue() {
     <div className="qkind">{([['appt', 'Appointments', 'calendar'], ['session', 'Sessions', 'sessions'], ['surgery', 'Surgeries', 'surgeries']] as [Kind, string, string][]).map(([kk, n, icn]) => <button key={kk} className={k === kk ? 'on' : ''} onClick={() => setK(kk)}><Icon n={icn} s={16} /><b>{n}</b><span>{all0.filter(a => qKind(a) === kk && !['Done', 'No-show'].includes(a.status)).length} left · {all0.filter(a => qKind(a) === kk).length} today</span></button>)}</div>
     <div className="qlay">
       <aside className="card qside">{grp('With you', now, 'now', 'Room is free')}{grp('Waiting', wait, 'wait', 'No one waiting')}{grp('Later today', later, 'later', 'No more appointments')}{grp('Finished', done, 'done', 'None yet')}</aside>
-      <section style={{ minWidth: 0 }}>{cur ? <Snapshot a={cur} evAt={evAt} isFirst={isFirst(cur)} onCallIn={() => setStatus(cur, 'With doctor', 'Sent in to the doctor')} onFinish={() => setModal('finish')} canEdit={clinicalWrite} canRx={cap('rx.write')} money={money} nav={nav} /> : <div className="card empty"><Icon n="reception" s={30} /><h2 style={{ marginTop: 8 }}>No patients today</h2></div>}
+      <section style={{ minWidth: 0 }}>{cur ? <Snapshot a={cur} steps={stepsOf(vsteps, cur.id)} evAt={evAt} isFirst={isFirst(cur)} onCallIn={() => setStatus(cur, 'With doctor', 'Sent in to the doctor')} onFinish={() => setModal('finish')} canEdit={clinicalWrite} canRx={cap('rx.write')} money={money} nav={nav} /> : <div className="card empty"><Icon n="reception" s={30} /><h2 style={{ marginTop: 8 }}>No patients today</h2></div>}
         {!now.length && wait.length > 0 && (!cur || cur.status !== 'Arrived') && <div className="banner" style={{ marginTop: 12 }}><Icon n="arrow" s={18} /><div>Your room is free and <b>{wait.length}</b> patient{wait.length > 1 ? 's are' : ' is'} waiting. <a href="#" onClick={e => { e.preventDefault(); callNext(); }}>Call {wait[0].name} in</a></div></div>}</section>
     </div>
     {modal === 'delay' && <DelayModal dId={dId} current={dl} affected={appts.filter(a => ['Arrived', 'Booked', 'Confirmed'].includes(a.status))} onClose={() => setModal('')} />}
@@ -64,8 +70,8 @@ export default function Queue() {
   </div>;
 }
 
-function Snapshot({ a, evAt, isFirst, onCallIn, onFinish, canEdit, canRx, money, nav }: { a: Appointment; evAt: (a: Appointment, re: RegExp) => string | undefined; isFirst: boolean; onCallIn: () => void; onFinish: () => void; canEdit: boolean; canRx: boolean; money: boolean; nav: (p: string) => void }) {
-  const { ref, room, clinical } = useApp(); const [rx, setRx] = useState(false); const T = today();
+function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx, money, nav }: { a: Appointment; steps: Step[]; evAt: (a: Appointment, re: RegExp) => string | undefined; isFirst: boolean; onCallIn: () => void; onFinish: () => void; canEdit: boolean; canRx: boolean; money: boolean; nav: (p: string) => void }) {
+  const { ref, room, clinical } = useApp(); const [rx, setRx] = useState(false); const [rq, setRq] = useState(false); const T = today();
   const pid = a.patient_id || '';
   const { data: P } = useRows<Patient>('patients', { filters: [['id', 'eq', pid]] }, !!pid);
   const p = P?.[0];
@@ -79,11 +85,11 @@ function Snapshot({ a, evAt, isFirst, onCallIn, onFinish, canEdit, canRx, money,
   const { data: lead } = useRows<any>('leads', { filters: [['id', 'eq', a.lead_id || '']] }, !pid && !!a.lead_id);
   const st = a.status;
   const timer = st === 'With doctor' ? <span className="tmr"><Icon n="clock" s={12} /> {tmr(minsSince(evAt(a, /Sent in/)))} in the room</span> : st === 'Arrived' ? <span className={'tmr ' + (minsSince(evAt(a, /Checked in/)) > 20 ? 'bad' : '')}><Icon n="clock" s={12} /> waiting {tmr(minsSince(evAt(a, /Checked in/)))}</span> : null;
-  const head = <div className="qs-head"><Avatar name={a.name} size={58} /><div style={{ flex: 1, minWidth: 0 }}><div className="row" style={{ gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}>{a.name}</h2><ApptPill s={st} />{timer}{isFirst && <span className="pill p-violet">First visit</span>}</div>
+  const head = <div className="qs-head"><Avatar name={a.name} size={58} /><div style={{ flex: 1, minWidth: 0 }}><div className="row" style={{ gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}><PLink id={a.patient_id} name={a.name} /></h2><ApptPill s={st} />{timer}{isFirst && <span className="pill p-violet">First visit</span>}</div>
     <div className="muted small" style={{ marginTop: 4 }}>{p ? `${p.gender || ''}${p.dob ? ' · ' + age(p.dob) + ' years' : ''} · File ${p.file_no}` : 'No file yet · opens at check-in'} · {a.type} at {hm(a.time)}{room(a.room_id) ? ' · ' + room(a.room_id)!.name : ''}</div></div></div>;
   const acts = <div className="qs-acts">{st === 'Arrived' && <button className="btn pri" onClick={onCallIn}><Icon n="arrow" />Call in now</button>}
     {st === 'With doctor' && canEdit && <button className="btn pri" onClick={onFinish}><Icon n="check" />Finish visit</button>}
-    {p && canRx && <button className="btn" onClick={() => setRx(true)}><Icon n="file" />Prescription</button>}{p && <button className="btn" onClick={() => nav(`/patients/${p.id}`)}><Icon n="patients" />Full file</button>}</div>;
+    {p && canRx && <button className="btn" onClick={() => setRx(true)}><Icon n="file" />Prescription</button>}{p && canEdit && <button className="btn" onClick={() => setRq(true)}><Icon n="flag" />Request</button>}{p && <button className="btn" onClick={() => nav(`/patients/${p.id}`)}><Icon n="patients" />Full file</button>}</div>;
   if (!pid) { const L = lead?.[0]; return <div className="card qs">{head}{acts}<div className="qs-grid"><div className="qs-box"><h3>From the call center</h3>{L ? <dl className="kv"><dt>Came from</dt><dd>{L.source} · {L.campaign || '—'}</dd><dt>Goal</dt><dd>{L.form?.goal || '—'}</dd><dt>Weight</dt><dd>{L.form?.weight || '—'}</dd><dt>City</dt><dd>{L.form?.city || '—'}</dd></dl> : <div className="small muted">Walk-in, no lead record</div>}</div>
     <div className="qs-box"><h3>Before you start</h3><ul className="qs-list"><li>Intake form and questionnaire are filled at check-in</li><li>InBody is taken before the consultation</li><li>Use Finish visit to add the surgery or a plan</li></ul></div></div></div>; }
   if (!p) return <div className="card qs">{head}<div className="empty small">Loading…</div></div>;
@@ -103,7 +109,7 @@ function Snapshot({ a, evAt, isFirst, onCallIn, onFinish, canEdit, canRx, money,
   const flags: [string, string][] = []; if (al) flags.push(['bad', 'Allergy: ' + al]); if (bad.length) flags.push(['bad', bad.length + ' abnormal lab' + (bad.length > 1 ? 's' : '')]);
   if (pss.some((x: any) => x.type === 'Surgery' && pkStat(x).booked) && !pre0) flags.push(['bad', 'Pre-op assessment missing']); if (pre0 && !pre0.signed_by) flags.push(['warn', 'Pre-op not signed']);
   const stage = op ? 'Day ' + daysBetween(op.date, T) : pss.some((x: any) => x.type === 'Surgery') ? 'Surgery booked' : 'Consultation';
-  return <div className="card qs">{head}{flags.length > 0 && <div className="qs-flags">{flags.map(([c, t]) => <span key={t} className={'pill p-' + c}><Icon n="flag" s={12} /> {t}</span>)}</div>}{acts}
+  return <div className="card qs">{head}{steps.length > 0 && <div style={{ margin: '0 0 10px' }}><RouteChips steps={steps} /></div>}{flags.length > 0 && <div className="qs-flags">{flags.map(([c, t]) => <span key={t} className={'pill p-' + c}><Icon n="flag" s={12} /> {t}</span>)}</div>}{acts}
     <div className="qs-nums"><div><span>Weight</span><b>{last ? (+last.weight).toFixed(1) : '—'}<small> kg</small></b><em>{last && first && +first.weight > +last.weight ? `−${(+first.weight - +last.weight).toFixed(1)} kg ${op ? 'since surgery' : 'since first visit'}` : ' '}</em></div>
       <div><span>BMI</span><b>{last ? bmi(+last.weight, m.height) ?? '—' : '—'}</b><em>{m.height ? m.height + ' cm' : 'height missing'}</em></div>
       <div><span>Excess weight lost</span><b>{ewl != null ? ewl + '%' : '—'}</b><em>{op ? 'target 50% at 6 m' : 'no surgery yet'}</em></div>
@@ -120,7 +126,8 @@ function Snapshot({ a, evAt, isFirst, onCallIn, onFinish, canEdit, canRx, money,
         <h3 style={{ marginTop: 14 }}>Treatment</h3>{pss.length ? pss.map((x: any) => { const s = pkStat(x); return <div key={x.id} className="qs-pk"><b>{svcName(x.service_id)}</b><span>{s.done}/{x.session_count || 1} done{s.left ? ' · ' + s.left + ' left' : ''}</span></div>; }) : <div className="small muted">No sessions or surgery</div>}
         <h3 style={{ marginTop: 14 }}>Next appointment</h3>{nv ? <div className="small"><b>{fdate(nv.date)} · {hm(nv.time)}</b> · {nv.type}</div> : <div className="small muted">Not booked · reception books it at checkout</div>}</div>
     </div> : <div className="small muted" style={{ padding: 16 }}>Medical details are hidden for your role.</div>}
-    {rx && <RxModal P={p} onClose={() => setRx(false)} />}
+    <div style={{ marginTop: 12 }}><DrRequests pid={p.id} compact /></div>
+    {rx && <RxModal P={p} onClose={() => setRx(false)} />}{rq && <DrRequestModal P={p} apptId={a.id} onClose={() => setRq(false)} />}
     <span hidden>{String(money)}</span>
   </div>;
 }
@@ -142,10 +149,10 @@ function FinishVisit({ a, onClose }: { a: Appointment; onClose: () => void }) {
   const { data: P } = useRows<Patient>('patients', { filters: [['id', 'eq', a.patient_id || '']] }, !!a.patient_id);
   useEffect(() => { if (kindOfType(a.type) === 'surgery') setPlan('post'); }, []);
   const save = async () => { try {
-      await update('appointments', a.id, { status: 'Done' }); await insert('appointment_events', { appointment_id: a.id, text: 'Visit finished', by_name: me?.name });
+      await update('appointments', a.id, { status: 'Done' }); await insert('appointment_events', { appointment_id: a.id, text: 'Visit finished', by_name: me?.name }); await stepTo(a, 'doctor', 'Done', me?.name);
       if (a.patient_id && note.trim()) await insert('doctor_notes', { id: newId('N'), patient_id: a.patient_id, by_name: doc(a.doctor_id).name, context: a.type, text: note.trim() });
       if (a.patient_id && step === 'plan') { const [name, days] = PLANS[plan]; await insertMany('tasks', days.map(d => ({ id: newId('T'), patient_id: a.patient_id, type: name, due: addDays(today(), d), status: 'open', owner_id: me?.id, note: `${name} · day ${d}` }))); }
-      log('Finished visit', a.name); inv('appointments', 'appointment_events', 'doctor_notes', 'tasks'); toast('Visit finished');
+      log('Finished visit', a.name); inv('appointments', 'appointment_events', 'doctor_notes', 'tasks', 'visit_steps'); toast('Visit finished');
       if (step === 'session' && a.patient_id) setNext('svc'); else if (step === 'rx' && a.patient_id) setNext('rx'); else onClose();
     } catch (e: any) { toast(e.message, 'err'); } };
   const p = useMemo(() => P?.[0], [P]);

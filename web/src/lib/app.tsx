@@ -43,8 +43,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setReady(true);
   };
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => load(data.session));
-    const { data: sub } = supabase.auth.onAuthStateChange((ev, s) => { if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') load(s); });
+    let uid: string | null | undefined;
+    supabase.auth.getSession().then(({ data }) => { uid = data.session?.user.id ?? null; load(data.session); });
+    // Never call Supabase directly inside this callback: it runs while the auth lock is held, so a query here
+    // waits for itself and the whole app hangs (this happened when coming back from Print or another tab).
+    // Supabase also fires SIGNED_IN again on every return to the tab, so only reload when the user really changed.
+    const { data: sub } = supabase.auth.onAuthStateChange((ev, s) => {
+      const id = s?.user.id ?? null;
+      if (ev === 'SIGNED_OUT' || (ev === 'SIGNED_IN' && id !== uid)) { uid = id; setTimeout(() => load(s), 0); }
+      else if (s) setSession(s);
+    });
     return () => sub.subscription.unsubscribe();
   }, []);
 

@@ -8,12 +8,14 @@ import { fdate, today } from './format';
 import type { Ref } from './app';
 import type { Appointment } from './types';
 
-export type EntryKind = 'charge' | 'payment' | 'discount' | 'refund';
+export type EntryKind = 'charge' | 'return' | 'payment' | 'discount' | 'refund';
 export interface Entry { id: string; date: string; at: string; kind: EntryKind; text: string; sub?: string; debit: number; credit: number; status?: string; counts: boolean; bal?: number; raw: any }
 
 export function statement(invs: any[], pays: any[], discs: any[], refs: any[]): Entry[] {
   const E: Entry[] = [
-    ...invs.map(i => ({ id: i.id, date: i.date, at: i.created_at || i.date, kind: 'charge' as const, text: i.item, sub: i.id, debit: +i.price, credit: 0, counts: true, raw: i })),
+    ...invs.map(i => +i.price < 0
+      ? ({ id: i.id, date: i.date, at: i.created_at || i.date, kind: 'return' as const, text: i.item, sub: i.id, debit: 0, credit: -i.price, counts: true, raw: i })
+      : ({ id: i.id, date: i.date, at: i.created_at || i.date, kind: 'charge' as const, text: i.item, sub: i.id, debit: +i.price, credit: 0, counts: true, raw: i })),
     ...pays.map(p => ({ id: p.id, date: p.date, at: p.created_at || p.date, kind: 'payment' as const, text: 'Payment' + (p.method ? ' · ' + p.method : ''), sub: [p.ref, p.by_name].filter(Boolean).join(' · '), debit: 0, credit: +p.amount, counts: true, raw: p })),
     ...discs.map(d => ({ id: d.id, date: d.date, at: d.created_at || d.date, kind: 'discount' as const, text: 'Discount' + (d.reason ? ' · ' + d.reason : ''), sub: d.by_name || '', debit: 0, credit: +d.amount, status: d.status, counts: d.status === 'Approved', raw: d })),
     ...refs.map(r => ({ id: r.id, date: r.date, at: r.created_at || r.date, kind: 'refund' as const, text: 'Refund' + (r.reason ? ' · ' + r.reason : ''), sub: [r.method, r.by_name].filter(Boolean).join(' · '), debit: +r.amount, credit: 0, counts: true, raw: r })),
@@ -23,10 +25,12 @@ export function statement(invs: any[], pays: any[], discs: any[], refs: any[]): 
 }
 export function totals(E: Entry[]) {
   const c = (k: EntryKind) => E.filter(e => e.kind === k && e.counts).reduce((s, e) => s + e.debit + e.credit, 0);
-  const charges = c('charge'), paid = c('payment'), disc = c('discount'), refunded = c('refund');
+  const charges = c('charge'), returned = c('return'), paid = c('payment'), disc = c('discount'), refunded = c('refund');
   const pending = E.filter(e => e.kind === 'discount' && e.status === 'Pending').reduce((s, e) => s + e.credit, 0);
-  return { charges, paid, disc, refunded, pending, balance: charges - paid - disc + refunded };
+  return { charges, returned, paid, disc, refunded, pending, balance: charges - returned - paid - disc + refunded };
 }
+/** Balance shown as a positive amount with its meaning, like a bank: "1,500 owed" / "1,500 credit". */
+export const balTxt = (b: number) => Math.abs(b) <= 0.5 ? '0' : `${Math.round(Math.abs(b)).toLocaleString('en-US')} ${b > 0 ? 'owed' : 'credit'}`;
 export const balLabel = (b: number): [string, string] => b > 0.5 ? ['Owes', 'p-bad'] : b < -0.5 ? ['In credit', 'p-good'] : ['Settled', 'p-good'];
 
 /** Consultation / follow-up is charged once, when the patient attends. Surgeries and sessions are charged when created. */

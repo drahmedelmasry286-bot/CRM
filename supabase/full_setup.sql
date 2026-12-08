@@ -4097,3 +4097,232 @@ alter table rooms add column if not exists doctors text[] not null default '{}';
 alter table doctors add column if not exists services text[] not null default '{}';
 -- start from each room's usual doctor
 update rooms set doctors = array[doctor_id] where doctor_id is not null and doctors = '{}' and type <> 'Surgery';
+
+-- 0014: patient journey in the clinic, doctor requests, comments feed, cancel reasons,
+--       international mobile numbers on the public form, unused-session refunds, Lab role.
+
+-- ---------- new role: Lab (the lab doctor who takes and enters tests) ----------
+alter table staff drop constraint if exists staff_role_check;
+alter table staff add constraint staff_role_check check (role in
+  ('admin','subadmin','doctor','drassist','nurse','nurseassist','reception','agent','supervisor','accountant','marketing','forms','lab'));
+
+-- ---------- every cancellation keeps its reason ----------
+alter table appointments add column if not exists cancel_reason text;
+alter table appointments add column if not exists cancelled_by text;
+alter table appointments add column if not exists cancelled_at timestamptz;
+
+-- ---------- public form: Egyptian 01xxxxxxxxx, or any country as +<code><number> ----------
+drop policy if exists "public form insert" on form_submissions;
+create policy "public form insert" on form_submissions for insert to anon with check (
+  status = 'new'
+  and patient_id is null and reviewed_by is null and reviewed_at is null
+  and at > now() - interval '5 minutes' and at < now() + interval '5 minutes'
+  and channel like 'Patient form link%'
+  and jsonb_typeof(data) = 'object'
+  and pg_column_size(data) < 20000
+  and length(coalesce(data->>'name', '')) between 2 and 120
+  and coalesce(data->>'phone', '') ~ '^(01[0125][0-9]{8}|\+[1-9][0-9]{6,14})$'
+);
+
+-- ---------- patient journey: the stations a patient passes through on one visit ----------
+-- e.g. Labs (lab doctor) -> InBody (doctor's assistant) -> Doctor. Each station marks the patient In / Done.
+create table if not exists visit_steps (
+  id text primary key default 'VS_'||substr(gen_random_uuid()::text,1,8),
+  appointment_id text not null references appointments(id) on delete cascade,
+  patient_id text references patients(id) on delete cascade,
+  date date not null default current_date,
+  station text not null check (station in ('lab','inbody','doctor','nurse')),
+  seq int not null default 1,
+  status text not null default 'Waiting' check (status in ('Waiting','In','Done','Skipped')),
+  note text,
+  by_name text,
+  started_at timestamptz, done_at timestamptz,
+  created_at timestamptz default now()
+);
+create index if not exists visit_steps_day on visit_steps(date);
+create index if not exists visit_steps_appt on visit_steps(appointment_id);
+alter table visit_steps enable row level security;
+grant select, insert, update, delete on visit_steps to authenticated;
+drop policy if exists "staff read" on visit_steps;
+create policy "staff read" on visit_steps for select to authenticated using (app_role() is not null and app_role() not in ('forms'));
+drop policy if exists "clinic write" on visit_steps;
+create policy "clinic write" on visit_steps for all to authenticated
+  using (app_role() in ('admin','subadmin','reception','doctor','drassist','nurse','nurseassist','lab'))
+  with check (app_role() in ('admin','subadmin','reception','doctor','drassist','nurse','nurseassist','lab'));
+
+-- ---------- doctor requests: labs, InBody, session, surgery or anything else ----------
+create table if not exists doctor_requests (
+  id text primary key default 'DR_'||substr(gen_random_uuid()::text,1,8),
+  patient_id text not null references patients(id) on delete cascade,
+  appointment_id text references appointments(id) on delete set null,
+  doctor_id text references doctors(id),
+  items text[] not null default '{}',
+  other text,
+  note text,
+  status text not null default 'Open' check (status in ('Open','Done','Cancelled')),
+  by_name text, done_by text, done_at timestamptz,
+  created_at timestamptz default now()
+);
+create index if not exists doctor_requests_patient on doctor_requests(patient_id);
+alter table doctor_requests enable row level security;
+grant select, insert, update, delete on doctor_requests to authenticated;
+drop policy if exists "staff read" on doctor_requests;
+create policy "staff read" on doctor_requests for select to authenticated using (app_role() is not null and app_role() not in ('forms'));
+drop policy if exists "doctor ask" on doctor_requests;
+create policy "doctor ask" on doctor_requests for insert to authenticated with check (app_role() in ('admin','subadmin','doctor','drassist','nurse'));
+drop policy if exists "follow up" on doctor_requests;
+create policy "follow up" on doctor_requests for update to authenticated
+  using (app_role() in ('admin','subadmin','doctor','drassist','nurse','reception','lab'))
+  with check (app_role() in ('admin','subadmin','doctor','drassist','nurse','reception','lab'));
+drop policy if exists "admin delete" on doctor_requests;
+create policy "admin delete" on doctor_requests for delete to authenticated using (app_role() in ('admin','subadmin'));
+
+-- ---------- comments feed on the patient file (anyone on the team, with an optional picture) ----------
+create table if not exists patient_posts (
+  id text primary key default 'PP_'||substr(gen_random_uuid()::text,1,8),
+  patient_id text not null references patients(id) on delete cascade,
+  text text,
+  image_path text,
+  context text,
+  by_name text, by_role text, staff_id text references staff(id) on delete set null,
+  created_at timestamptz default now(),
+  check (coalesce(length(text), 0) > 0 or image_path is not null)
+);
+create index if not exists patient_posts_patient on patient_posts(patient_id, created_at desc);
+alter table patient_posts enable row level security;
+grant select, insert, update, delete on patient_posts to authenticated;
+drop policy if exists "staff read" on patient_posts;
+create policy "staff read" on patient_posts for select to authenticated using (app_role() is not null and app_role() not in ('forms','agent','marketing'));
+drop policy if exists "staff post" on patient_posts;
+create policy "staff post" on patient_posts for insert to authenticated with check (
+  app_role() is not null and app_role() not in ('forms','agent','marketing') and staff_id = app_staff_id());
+drop policy if exists "own or admin delete" on patient_posts;
+create policy "own or admin delete" on patient_posts for delete to authenticated using (staff_id = app_staff_id() or app_role() in ('admin','subadmin'));
+
+-- ---------- unused sessions given back ----------
+alter table packages add column if not exists refunded_sessions int not null default 0;
+
+-- ---------- write rules: add the Lab role ----------
+create or replace function can_write(tbl text) returns boolean language sql stable as $$
+  select case
+    when app_role() in ('admin','subadmin') then true
+    when tbl in ('form_submissions') then app_role() in ('agent','supervisor','reception','marketing','forms')
+    when tbl in ('leads','lead_events','lead_calls','booking_requests') then app_role() in ('agent','supervisor','reception','marketing')
+    when tbl in ('wa_templates') then app_role() in ('supervisor','marketing')
+    when tbl in ('appointments','appointment_events','waitlist','tasks','patients','attachments','packages','material_use','wa_log') then app_role() in ('reception','doctor','drassist','nurse','nurseassist','agent','supervisor','lab')
+    when tbl in ('materials') then app_role() in ('reception','nurse','accountant')
+    when tbl in ('inbody','measurements') then app_role() in ('reception','doctor','drassist','nurse','nurseassist','lab')
+    when tbl in ('lab_results') then app_role() in ('doctor','drassist','nurse','lab')
+    when tbl in ('prescriptions','preop_assessments','postop_visits','doctor_notes') then app_role() in ('doctor','drassist','nurse')
+    when tbl in ('invoices','installments','payments','refunds','discounts','expenses','deposits','day_closings') then app_role() in ('reception','accountant')
+    when tbl in ('settings') then app_role() in ('supervisor')
+    when tbl in ('audit_log','notifications') then true
+    else false end
+$$;
+
+-- 0015: surgery team (anaesthesia, lab doctor, assistants), pre-surgery checklist upload,
+--       surgery follow-up history, surgery finance breakdown, before/after photos, session limits.
+
+-- ---------- people who join a surgery (anaesthesia doctors, lab doctors, assistants, nurses) ----------
+create table if not exists team_members (
+  id text primary key default 'TM_'||substr(gen_random_uuid()::text,1,8),
+  name text not null,
+  role text not null check (role in ('Anaesthesia','Lab doctor','Assistant','Nurse')),
+  phone text, fee numeric(12,2), active boolean not null default true,
+  created_at timestamptz default now()
+);
+alter table team_members enable row level security;
+grant select, insert, update, delete on team_members to authenticated;
+drop policy if exists "staff read" on team_members;
+create policy "staff read" on team_members for select to authenticated using (app_role() is not null and app_role() not in ('forms'));
+drop policy if exists "admin write" on team_members;
+create policy "admin write" on team_members for all to authenticated using (app_role() in ('admin','subadmin')) with check (app_role() in ('admin','subadmin'));
+
+-- ---------- the team and checklist on each surgery ----------
+alter table packages add column if not exists hospital_id text references hospitals(id);
+alter table packages add column if not exists anaesthesia_id text references team_members(id) on delete set null;
+alter table packages add column if not exists lab_id text references team_members(id) on delete set null;
+alter table packages add column if not exists assistant_ids text[] not null default '{}';
+alter table packages add column if not exists checklist_path text;
+alter table packages add column if not exists checklist_name text;
+alter table packages add column if not exists checklist_by text;
+alter table packages add column if not exists checklist_at timestamptz;
+
+-- ---------- how many sessions of one service can be created at once ----------
+alter table services add column if not exists max_sessions int;
+
+-- ---------- surgery follow-up history (the doctor adds a row on every follow-up) ----------
+create table if not exists surgery_followups (
+  id text primary key default 'SF_'||substr(gen_random_uuid()::text,1,8),
+  package_id text not null references packages(id) on delete cascade,
+  patient_id text references patients(id) on delete cascade,
+  date date not null default current_date,
+  stage text,             -- e.g. Day 1, Week 1, Month 1, Month 3
+  weight numeric,
+  status text,            -- e.g. Good, Needs attention
+  note text,
+  next_date date,
+  by_name text,
+  created_at timestamptz default now()
+);
+create index if not exists surgery_followups_pkg on surgery_followups(package_id, date);
+alter table surgery_followups enable row level security;
+grant select, insert, update, delete on surgery_followups to authenticated;
+drop policy if exists "staff read" on surgery_followups;
+create policy "staff read" on surgery_followups for select to authenticated using (app_role() is not null and app_role() not in ('forms','agent','marketing'));
+drop policy if exists "clinic write" on surgery_followups;
+create policy "clinic write" on surgery_followups for all to authenticated
+  using (app_role() in ('admin','subadmin','doctor','drassist','nurse'))
+  with check (app_role() in ('admin','subadmin','doctor','drassist','nurse'));
+
+-- ---------- surgery finance breakdown: who gets what from the surgery price ----------
+create table if not exists surgery_costs (
+  id text primary key default 'SC_'||substr(gen_random_uuid()::text,1,8),
+  package_id text not null references packages(id) on delete cascade,
+  party text not null,     -- Surgeon, Anaesthesia, Hospital, Lab, Assistant, Materials, Other
+  item text,
+  amount numeric(12,2) not null default 0,
+  paid boolean not null default false,
+  paid_at date,
+  note text,
+  by_name text,
+  created_at timestamptz default now()
+);
+create index if not exists surgery_costs_pkg on surgery_costs(package_id);
+alter table surgery_costs enable row level security;
+grant select, insert, update, delete on surgery_costs to authenticated;
+drop policy if exists "money read" on surgery_costs;
+create policy "money read" on surgery_costs for select to authenticated using (app_role() in ('admin','subadmin','accountant','reception'));
+drop policy if exists "money write" on surgery_costs;
+create policy "money write" on surgery_costs for all to authenticated using (app_role() in ('admin','subadmin','accountant')) with check (app_role() in ('admin','subadmin','accountant'));
+
+-- ---------- before / after / progress photos ----------
+create table if not exists patient_photos (
+  id text primary key default 'PH_'||substr(gen_random_uuid()::text,1,8),
+  patient_id text not null references patients(id) on delete cascade,
+  kind text not null default 'Before' check (kind in ('Before','After','Progress')),
+  view text,               -- Front, Side, Back
+  date date not null default current_date,
+  weight numeric,
+  path text not null,
+  note text,
+  by_name text,
+  created_at timestamptz default now()
+);
+create index if not exists patient_photos_patient on patient_photos(patient_id, date);
+alter table patient_photos enable row level security;
+grant select, insert, update, delete on patient_photos to authenticated;
+drop policy if exists "clinic read" on patient_photos;
+create policy "clinic read" on patient_photos for select to authenticated using (app_role() in ('admin','subadmin','doctor','drassist','nurse','nurseassist','reception','lab'));
+drop policy if exists "clinic write" on patient_photos;
+create policy "clinic write" on patient_photos for all to authenticated
+  using (app_role() in ('admin','subadmin','doctor','drassist','nurse','nurseassist','reception'))
+  with check (app_role() in ('admin','subadmin','doctor','drassist','nurse','nurseassist','reception'));
+
+-- ---------- sample team so the dropdowns are not empty (rename them in Settings) ----------
+insert into team_members (id, name, role) values
+  ('TM_AN1', 'Dr. Anaesthesia 1', 'Anaesthesia'), ('TM_AN2', 'Dr. Anaesthesia 2', 'Anaesthesia'),
+  ('TM_LB1', 'Dr. Lab 1', 'Lab doctor'),
+  ('TM_AS1', 'Assistant 1', 'Assistant'), ('TM_AS2', 'Assistant 2', 'Assistant'), ('TM_AS3', 'Assistant 3', 'Assistant')
+on conflict (id) do nothing;
+update packages p set hospital_id = a.hospital_id from appointments a where a.package_id = p.id and p.hospital_id is null and a.hospital_id is not null;

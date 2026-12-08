@@ -5,6 +5,7 @@ import { NAV, ROLE_LABEL, type NavItem } from '../lib/nav';
 import { Icon } from './ui';
 import { initials } from '../lib/format';
 import { TopActions, useNavCounts } from './TopBar';
+import { OpenCreated } from './OpenCreated';
 import { t } from '../lib/i18n';
 
 export function Layout() {
@@ -46,7 +47,7 @@ export function Layout() {
           </div>}
         </div>
       </header>
-      <main className="view"><Outlet /></main>
+      <main className="view"><Outlet /></main><OpenCreated />
     </div>
     {tip && <div id="railTip" style={{ left: tip.x, top: tip.y }}>{tip.t}</div>}
     {open && <div className="sideScrim" onClick={() => setOpen(false)} />}

@@ -7,6 +7,7 @@ import { fdate, today } from '../lib/format';
 import { passed, slotFree, wantsExact } from '../lib/waitlist';
 import { Field, Icon, Modal } from './ui';
 import { does } from './booking';
+import { PLink } from './clinic2';
 import { BookModal, NewPatientModal, PersonPicker, type Person } from './modals';
 
 type Kind = 'appt' | 'session';
@@ -28,7 +29,7 @@ export function WaitlistPanel({ kind }: { kind: Kind }) {
     <div className="wl-head"><div><b>{rows.length} waiting</b><span>{kind === 'session' ? 'Patients waiting for a session time' : 'Patients waiting for a consultation or follow-up time'}</span></div>
       {write && <button className="btn pri" onClick={() => setAdd(true)}><Icon n="plus" />Add to waiting list</button>}</div>
     <div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Patient</th><th>Wants</th><th>Doctor</th><th>Priority</th><th>Note</th><th /></tr></thead><tbody>
-      {rows.map(w => <tr key={w.id}><td><b>{w.name}</b><div className="small muted">{w.phone}</div></td><td>{wantsExact(w) ? <><b>{w.type} · {fdate(w.from_date)} at {w.want_time}</b><div>{slotFree(w, wa) ? <span className="pill p-good">Slot is free now</span> : passed(w) ? <span className="pill">Date passed</span> : <span className="small muted">still booked by another patient</span>}</div></> : <>{w.type}{w.pref ? ' · ' + w.pref : ''}<div className="small muted">from {fdate(w.from_date)}</div></>}</td><td className="small">{w.doctor_id ? doc(w.doctor_id).name : 'Any doctor'}</td><td><span className={'pill ' + (w.priority === 'High' ? 'p-bad' : '')}>{w.priority || 'Normal'}</span></td><td className="small muted">{w.note || '—'}</td>
+      {rows.map(w => <tr key={w.id}><td><b><PLink id={w.patient_id} name={w.name} /></b><div className="small muted">{w.phone}</div></td><td>{wantsExact(w) ? <><b>{w.type} · {fdate(w.from_date)} at {w.want_time}</b><div>{slotFree(w, wa) ? <span className="pill p-good">Slot is free now</span> : passed(w) ? <span className="pill">Date passed</span> : <span className="small muted">still booked by another patient</span>}</div></> : <>{w.type}{w.pref ? ' · ' + w.pref : ''}<div className="small muted">from {fdate(w.from_date)}</div></>}</td><td className="small">{w.doctor_id ? doc(w.doctor_id).name : 'Any doctor'}</td><td><span className={'pill ' + (w.priority === 'High' ? 'p-bad' : '')}>{w.priority || 'Normal'}</span></td><td className="small muted">{w.note || '—'}</td>
         <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{write && <><button className="btn sm pri" onClick={() => setBook(w)}>Book</button> <button className="btn sm" onClick={() => remove(w)}>Remove</button></>}</td></tr>)}
       {!rows.length && <tr><td colSpan={6}><div className="empty">Nobody is waiting. When a patient wants a time that isn't free, add them here and book them when a slot opens.</div></td></tr>}</tbody></table></div>
     {book && <BookModal o={{ patientId: book.patient_id || undefined, docId: book.doctor_id || undefined, type: book.type, ...(slotFree(book, wa) ? { date: book.from_date, time: book.want_time } : {}) }} onBooked={async () => { await update('waitlist', book.id, { status: 'Booked' }); log('Booked from waiting list', book.name); inv('waitlist'); }} onClose={() => setBook(null)} />}

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useApp } from '../lib/app';
 import { fetchRows, insert, newId, update, useInvalidate, useRows } from '../lib/db';
 import { fdateY, money, nf, today } from '../lib/format';
-import { balLabel, statement, totals } from '../lib/ledger';
+import { balLabel, balTxt, statement, totals } from '../lib/ledger';
 import { Field, Icon, Modal } from './ui';
 import { PersonPicker, type Person } from './modals';
 
@@ -31,6 +31,7 @@ export function Statement({ pid, name }: { pid: string; name?: string }) {
       <div className={'acc-bal ' + (t.balance > 0.5 ? 'owe' : 'ok')}><span>Balance</span><b>{money(Math.abs(t.balance))}</b><em className={'pill ' + bc}>{bl}</em></div>
       <div><span>Charges</span><b>{nf(t.charges + t.refunded)}</b></div>
       <div><span>Paid</span><b>{nf(t.paid)}</b></div>
+      {t.returned > 0 && <div><span>Returned (unused)</span><b>{nf(t.returned)}</b></div>}
       <div><span>Discounts</span><b>{nf(t.disc)}</b>{t.pending > 0 && <em className="small">{nf(t.pending)} waiting approval</em>}</div>
       {can('payments') && <div className="acc-acts">
         <button className="btn pri" onClick={() => setM('pay')}><Icon n="money" />Take payment</button>
@@ -47,10 +48,10 @@ export function Statement({ pid, name }: { pid: string; name?: string }) {
           <td className="small">{fdateY(e.date)}</td>
           <td><b>{e.text}</b>{e.status && e.status !== 'Approved' && <span className={'pill ' + (e.status === 'Pending' ? 'p-warn' : 'p-bad')} style={{ marginInlineStart: 8 }}>{e.status === 'Pending' ? 'Waiting approval' : 'Rejected'}</span>}{e.sub && <div className="small muted">{e.sub}</div>}</td>
           <td className="num">{e.debit ? nf(e.debit) : ''}</td><td className="num">{e.credit ? nf(e.credit) : ''}</td>
-          <td className="num"><b className={(e.bal || 0) > 0.5 ? 'neg' : ''}>{nf(e.bal || 0)}</b></td>
+          <td className="num"><b className={(e.bal || 0) > 0.5 ? 'neg' : (e.bal || 0) < -0.5 ? 'pos' : ''}>{balTxt(e.bal || 0)}</b></td>
           {admin && <td style={{ textAlign: 'right' }}>{e.kind === 'discount' && e.status === 'Pending' && <DecideBtns d={e.raw} />}</td>}</tr>)}
         {!L.length && <tr><td colSpan={6}><div className="empty">No charges or payments yet</div></td></tr>}
-      </tbody>{E.length > 0 && <tfoot><tr><td colSpan={2}><b>Total</b></td><td className="num"><b>{nf(t.charges + t.refunded)}</b></td><td className="num"><b>{nf(t.paid + t.disc)}</b></td><td className="num"><b>{nf(t.balance)}</b></td>{admin && <td />}</tr></tfoot>}</table></div>
+      </tbody>{E.length > 0 && <tfoot><tr><td colSpan={2}><b>Total</b></td><td className="num"><b>{nf(t.charges + t.refunded)}</b></td><td className="num"><b>{nf(t.paid + t.disc + t.returned)}</b></td><td className="num"><b>{balTxt(t.balance)}</b></td>{admin && <td />}</tr></tfoot>}</table></div>
     </div>
     {m === 'pay' && <PayModal patientId={pid} onClose={() => setM('')} />}
     {m === 'disc' && <DiscountModal patientId={pid} onClose={() => setM('')} />}

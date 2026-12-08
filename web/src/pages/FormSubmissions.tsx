@@ -3,8 +3,10 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useApp } from '../lib/app';
 import { remove, update, useInvalidate, useRows } from '../lib/db';
 import { age, ago } from '../lib/format';
-import { INTAKE, answer, bmiOf, isEgMobile } from '../lib/intake';
+import { INTAKE, answer, bmiOf, normPhone } from '../lib/intake';
+import { waNumber } from '../components/clinic2';
 import { CountTabs, Empty, Field, Icon, Modal, Pill } from '../components/ui';
+import { PLink } from '../components/clinic2';
 import { NewPatientModal } from '../components/modals';
 
 type Sub = { id: string; at: string; channel: string | null; status: string; data: any; patient_id?: string | null; reviewed_by?: string | null; reviewed_at?: string | null; lang?: string | null };
@@ -42,7 +44,7 @@ export default function FormSubmissions() {
       <div className="tablewrap"><table><thead><tr><th>Submitted</th><th>Patient</th><th>Mobile</th><th>Weight · BMI</th><th>Medical</th><th>From</th><th>Status</th><th></th></tr></thead><tbody>
         {L.map(x => { const d = x.data || {}; const b = bmiOf(d); const a = age(d.dob); return <tr key={x.id} style={{ cursor: 'pointer' }} onClick={() => setOpen(x)}>
           <td><b className="small">{when(x.at)}</b><div className="small muted">{ago(x.at)}</div></td>
-          <td><b>{d.name}</b><div className="small muted">{[d.gender, a != null ? a + ' years' : '', d.address].filter(Boolean).join(' · ')}</div></td>
+          <td><b><PLink id={x.patient_id} name={d.name} /></b><div className="small muted">{[d.gender, a != null ? a + ' years' : '', d.address].filter(Boolean).join(' · ')}</div></td>
           <td className="num">{phone(d.phone)}</td>
           <td>{d.weight ? <><b>{d.weight} kg</b>{b && <div className="small muted">BMI {b}</div>}</> : '—'}</td>
           <td className="small">{[d.chronicYN === 'Yes' ? 'Chronic disease' : '', d.prevOps === 'Yes' ? 'Previous operations' : '', d.allergies && !/^none$/i.test(d.allergies) ? 'Allergy' : ''].filter(Boolean).join(' · ') || <span className="muted">Nothing reported</span>}</td>
@@ -90,7 +92,7 @@ function SubModal({ s, onClose, canFile, canDelete, phone }: { s: Sub; onClose: 
         {sec.k === 'body' && <div><dt>BMI</dt><dd>{b ?? '—'}</dd></div>}
       </dl></div>)}
     </div>
-    {!isEgMobile(d.phone || '') && <p className="small" style={{ color: 'var(--bad)' }}>The mobile number looks wrong. Call the patient to confirm it.</p>}
+    {!normPhone('+20', d.phone || '') && <p className="small" style={{ color: 'var(--bad)' }}>The mobile number looks wrong. Call the patient to confirm it.</p>}
   </Modal>;
 }
 
@@ -100,11 +102,11 @@ function SendModal({ onClose }: { onClose: () => void }) {
   const link = formLink('whatsapp', { phone: p.replace(/\D/g, ''), name: nm.trim() });
   const msg = `أهلاً${nm.trim() ? ' ' + nm.trim().split(' ')[0] : ''} 👋\nعشان نجهز ملفك في عيادة د. أحمد المصري قبل الزيارة، من فضلك املأ الاستمارة دي (3 دقايق):\n${link}`;
   function go() {
-    const ph = p.replace(/\D/g, ''); if (!isEgMobile(ph)) return toast('Enter an Egyptian mobile number, e.g. 01012345678', 'err');
-    window.open(`https://wa.me/2${ph}?text=${encodeURIComponent(msg)}`, '_blank'); log('Sent patient form link', ph); onClose();
+    const ph = normPhone('+20', p); if (!ph) return toast('Enter a valid mobile: 01xxxxxxxxx for Egypt, or +<country code><number>', 'err');
+    window.open(`https://wa.me/${waNumber(ph)}?text=${encodeURIComponent(msg)}`, '_blank'); log('Sent patient form link', ph); onClose();
   }
   return <Modal title="Send the form to a patient" onClose={onClose} footer={<><button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(msg); toast('Message copied'); } catch { /* ignore */ } }}>Copy message</button><button className="btn pri" onClick={go}><Icon n="whatsapp" s={15} /> Open in WhatsApp</button></>}>
-    <div className="grid g2"><Field label="Patient mobile"><input value={p} onChange={e => setP(e.target.value)} placeholder="01xxxxxxxxx" inputMode="tel" /></Field>
+    <div className="grid g2"><Field label="Patient mobile"><input value={p} onChange={e => setP(e.target.value)} placeholder="01xxxxxxxxx or +966…" inputMode="tel" /></Field>
       <Field label="Patient name (optional)"><input value={nm} onChange={e => setNm(e.target.value)} placeholder="Pre-fills the form" /></Field></div>
     <Field label="Message" hint="WhatsApp opens with this message ready. You press Send from the clinic's WhatsApp."><textarea rows={5} dir="rtl" readOnly value={msg} /></Field>
   </Modal>;

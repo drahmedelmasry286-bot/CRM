@@ -8,6 +8,7 @@ import { DoctorSlots } from '../components/DoctorSlots';
 import { WaitlistPanel, useWaitCount } from '../components/Waitlist';
 import { ApptModal, BookModal } from '../components/modals';
 import type { Appointment } from '../lib/types';
+import { PLink } from '../components/clinic2';
 import { kindOfType } from '../lib/clinic';
 const isAppt = (a: { type?: string | null }) => kindOfType(a.type) === 'appt';
 
@@ -32,7 +33,7 @@ function AllList() {
       <select value={dc} onChange={e => setDc(e.target.value)}><option value="">All doctors</option>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
       <select value={st} onChange={e => setSt(e.target.value)}><option value="">All statuses</option>{['Booked', 'Confirmed', 'Arrived', 'With doctor', 'Done', 'No-show', 'Cancelled'].map(s => <option key={s}>{s}</option>)}</select></div>
     <div className="card flush"><div className="tablewrap"><table className="tbl-clean"><thead><tr><th>Date</th><th>Time</th><th>Patient</th><th>Type</th><th>Doctor</th><th>Status</th></tr></thead><tbody>
-      {L.map(a => <tr key={a.id} className="clk" onClick={() => setOpen(a.id)}><td>{fdate(a.date)}</td><td><b>{hm(a.time)}</b></td><td><b>{a.name}</b><div className="small muted">{a.phone}</div></td><td>{a.type}</td><td className="small">{doc(a.doctor_id).name}</td><td><ApptPill s={a.status} /></td></tr>)}
+      {L.map(a => <tr key={a.id} className="clk" onClick={() => setOpen(a.id)}><td>{fdate(a.date)}</td><td><b>{hm(a.time)}</b></td><td><b><PLink id={a.patient_id} name={a.name} /></b><div className="small muted">{a.phone}</div></td><td>{a.type}</td><td className="small">{doc(a.doctor_id).name}</td><td><ApptPill s={a.status} /></td></tr>)}
       {!L.length && <tr><td colSpan={6}><div className="empty">No appointments</div></td></tr>}</tbody></table></div></div>
     {open && <ApptModal id={open} onClose={() => setOpen(null)} />}
   </div>;

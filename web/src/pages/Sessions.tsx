@@ -9,6 +9,7 @@ import { Icon, Search, Tabs } from '../components/ui';
 import { WaitlistPanel, useWaitCount } from '../components/Waitlist';
 import { DoctorSlots } from '../components/DoctorSlots';
 import { AddServiceModal, BookModal, NewPatientModal } from '../components/modals';
+import { SurgeryPanel } from '../components/surgery';
 import type { Appointment, Pkg } from '../lib/types';
 
 export default function Sessions() {
@@ -30,7 +31,7 @@ export default function Sessions() {
 }
 export function PkgList({ rows, appts, pats, approvals, kind = 'Session' }: { rows: Pkg[]; appts: Appointment[]; pats: any[]; approvals?: boolean; kind?: 'Session' | 'Surgery' }) {
   const { ref, doc, role, toast, log } = useApp(); const inv = useInvalidate(); const nav = useNavigate();
-  const [q, setQ] = useState(''); const [book, setBook] = useState<Pkg | null>(null); const [add, setAdd] = useState(false);
+  const [q, setQ] = useState(''); const [book, setBook] = useState<Pkg | null>(null); const [add, setAdd] = useState(false); const [open, setOpen] = useState('');
   const pn = (id: string) => pats.find(p => p.id === id);
   const L = rows.filter(p => !q || (pn(p.patient_id)?.name || '').toLowerCase().includes(q.toLowerCase()));
   const approve = async (p: Pkg, ok: boolean) => { await update('packages', p.id, { approval: ok ? 'Approved' : 'Rejected' }); log(ok ? 'Approved' : 'Rejected', ref.services.find(s => s.id === p.service_id)?.name || ''); inv('packages'); toast(ok ? 'Approved' : 'Rejected'); };
@@ -41,9 +42,10 @@ export function PkgList({ rows, appts, pats, approvals, kind = 'Session' }: { ro
         return <tr key={p.id}><td><a className="plink" href="#" onClick={e => { e.preventDefault(); nav(`/patients/${p.patient_id}`); }}>{P?.name}</a><div className="small muted">{P?.file_no} · {fdate(p.created)}</div></td><td>{ref.services.find(s => s.id === p.service_id)?.name || p.type}<div className="small muted">{nf(p.price)} EGP</div></td><td className="small">{doc(p.doctor_id).name}</td>
           <td><div className="bl-p" style={{ width: 120 }}><i style={{ width: Math.round(done / (p.session_count || 1) * 100) + '%' }} /></div><span className="bl-pt">{done} of {p.session_count} done{bk ? ` · ${bk} booked` : ''}</span></td>
           <td><span className={'pill ' + (p.status === 'Active' ? 'p-good' : '')}>{p.status}</span>{p.approval !== 'Not needed' && <div className="small muted">{p.approval}</div>}</td>
-          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{approvals && ['admin', 'subadmin', 'doctor'].includes(role || '') ? <><button className="btn sm pri" onClick={() => approve(p, true)}>Approve</button> <button className="btn sm" onClick={() => approve(p, false)}>Reject</button></> : role !== 'doctor' && p.status === 'Active' && done < p.session_count && <button className="btn sm" onClick={() => setBook(p)}>Book next</button>}</td></tr>; })}
+          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{kind === 'Surgery' && <><button className="btn sm" onClick={() => setOpen(p.id)}>Open{!p.checklist_path ? ' · checklist missing' : ''}</button> </>}{approvals && ['admin', 'subadmin', 'doctor'].includes(role || '') ? <><button className="btn sm pri" onClick={() => approve(p, true)}>Approve</button> <button className="btn sm" onClick={() => approve(p, false)}>Reject</button></> : role !== 'doctor' && p.status === 'Active' && done < p.session_count && <button className="btn sm" onClick={() => setBook(p)}>Book next</button>}</td></tr>; })}
       {!L.length && <tr><td colSpan={6}><div className="empty">Nothing here</div></td></tr>}</tbody></table></div></div>
     {book && <BookModal o={{ patientId: book.patient_id, docId: book.doctor_id || undefined, type: book.type === 'Surgery' ? 'Surgery' : 'Session', packageId: book.id }} onClose={() => setBook(null)} />}
     {add && <AddServiceModal type={kind} onClose={() => setAdd(false)} />}
+    {open && <SurgeryPanel pkgId={open} onClose={() => setOpen('')} />}
   </div>;
 }

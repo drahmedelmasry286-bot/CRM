@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { INTAKE, T, bmiOf, validate, type FDef, type Lang } from '../lib/intake';
+import { COUNTRIES, INTAKE, T, bmiOf, normPhone, validate, type FDef, type Lang } from '../lib/intake';
 
 // Public patient intake form: opened from a link the clinic sends (WhatsApp, Instagram, website).
 // No login. Patients can only send a new submission; they never see anyone else's data.
 export default function PublicForm() {
   const qs = new URLSearchParams(window.location.search);
   const [lang, setLang] = useState<Lang>(qs.get('lang') === 'en' ? 'en' : 'ar');
-  const blank = () => ({ name: qs.get('name') || '', phone: qs.get('phone') || '', gender: '', heard: [] as string[], ops: [['', '']] });
+  const blank = () => ({ name: qs.get('name') || '', phone: qs.get('phone') || '', cc: '+20', gender: '', heard: [] as string[], ops: [['', '']] });
   const [d, setD] = useState<any>(blank);
   const [bad, setBad] = useState<string[]>([]); const [tried, setTried] = useState(false);
   const [ok, setOk] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
@@ -25,7 +25,7 @@ export default function PublicForm() {
     const b = validate(d); setBad(b);
     if (b.length) { setErr(b.includes('phone') && d.phone ? t(T.errPhone) : b.includes('nationalId') && b.length === 1 ? t(T.errNid) : t(T.errFix)); document.querySelector('.pf-bad')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     if (!ok) { setErr(t(T.errConsent)); return; }
-    const data: any = { ...d, phone: d.phone.replace(/[\s-]/g, ''), name: d.name.trim() };
+    const data: any = { ...d, phone: normPhone(d.cc, d.phone), country: COUNTRIES.find(c => c[0] === d.cc)?.[1] || d.cc, name: d.name.trim() }; delete data.cc;
     data.ops = d.prevOps === 'Yes' ? (d.ops || []).filter((r: string[]) => r[0]?.trim()) : [];
     if (d.chronicYN !== 'Yes') data.chronic = '';
     if (!data.allergies?.trim()) data.allergies = 'None';
@@ -51,7 +51,9 @@ export default function PublicForm() {
         <button type="button" className="pf-add" onClick={() => set('ops', [...(d.ops || []), ['', '']])}>+ {t(T.addOp)}</button></div>;
       case 'num': return <input {...attrs} inputMode="decimal" value={v} onChange={e => set(f.k, e.target.value.replace(/[^\d.]/g, ''))} />;
       case 'date': return <input {...attrs} type="date" max={new Date().toISOString().slice(0, 10)} value={v} onChange={e => set(f.k, e.target.value)} />;
-      default: return <input {...attrs} type={f.t === 'tel' ? 'tel' : f.t === 'email' ? 'email' : 'text'} inputMode={f.t === 'tel' || f.k === 'nationalId' ? 'numeric' : undefined} dir={f.t === 'tel' || f.t === 'email' || f.k === 'nationalId' ? 'ltr' : undefined} placeholder={f.ph?.includes('|') ? f.ph.split('|')[lang === 'ar' ? 1 : 0] : f.ph} value={v} onChange={e => set(f.k, e.target.value)} />;
+      case 'tel': { if (f.k !== 'phone') return <input {...attrs} type="tel" inputMode="numeric" dir="ltr" value={v} onChange={e => set(f.k, e.target.value)} />; const eg = (d.cc || '+20') === '+20'; return <div className="pf-tel" dir="ltr"><select aria-label={lang === 'ar' ? 'كود الدولة' : 'Country code'} value={d.cc || '+20'} onChange={e => set('cc', e.target.value)}>{COUNTRIES.map(([c, en, ar]) => <option key={c} value={c}>{c} {lang === 'ar' ? ar : en}</option>)}</select>
+          <input {...attrs} type="tel" inputMode="tel" dir="ltr" placeholder={eg ? '01xxxxxxxxx' : lang === 'ar' ? 'رقم الموبايل' : 'Mobile number'} value={v} onChange={e => set(f.k, e.target.value)} /></div>; }
+      default: return <input {...attrs} type={f.t === 'email' ? 'email' : 'text'} inputMode={f.k === 'nationalId' ? 'numeric' : undefined} dir={f.t === 'email' || f.k === 'nationalId' ? 'ltr' : undefined} placeholder={f.ph?.includes('|') ? f.ph.split('|')[lang === 'ar' ? 1 : 0] : f.ph} value={v} onChange={e => set(f.k, e.target.value)} />;
     }
   }
 
@@ -62,6 +64,7 @@ export default function PublicForm() {
     </header>
     {done ? <main className="pf-card pf-done">
       <div className="pf-tick">✓</div><h1>{t(T.doneT)}</h1><p>{t(T.doneP)}</p>
+      <a className="pf-site" href="https://www.doctorahmedelmasry.com/" target="_blank" rel="noopener"><img src="/mark.png" alt="" /><span><b>{t(T.site)}</b><em>{t(T.siteP)}</em><u>doctorahmedelmasry.com</u></span><i>{lang === 'ar' ? '←' : '→'}</i></a>
       <button type="button" className="pf-btn ghost" onClick={() => { setD(blank()); setOk(false); setTried(false); setBad([]); setDone(false); }}>{t(T.another)}</button>
     </main> : <main>
       <div className="pf-hero"><h1>{t(T.title)}</h1><p>{t(T.intro)}</p></div>

@@ -1,4 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { CheckInModal } from './journey';
+import { checklistMissing } from './surgery';
+import { openCreated } from '../lib/open';
+import { normPhone } from '../lib/intake';
+import { stepTo } from '../lib/journey';
 import { supabase } from '../lib/supabase';
 import { useApp } from '../lib/app';
 import { fetchRows, insert, insertMany, newId, update, useInvalidate } from '../lib/db';
@@ -45,29 +51,35 @@ export function BookModal({ o, onClose, onBooked }: { o: BookOpts; onClose: () =
 export function ApptModal({ id, onClose }: { id: string; onClose: () => void }) {
   const { me, doc, room, ref, toast, log } = useApp(); const inv = useInvalidate();
   const [a, setA] = useState<Appointment | null>(null); const [ev, setEv] = useState<any[]>([]); const [resched, setResched] = useState(false); const [rm, setRm] = useState('');
+  const [cx, setCx] = useState<string | null>(null); const [ck, setCk] = useState(false);
   const load = async () => { const { data } = await supabase.from('appointments').select('*').eq('id', id).single(); setA(data); setRm(data?.room_id || ''); setEv(await fetchRows('appointment_events', { filters: [['appointment_id', 'eq', id]], order: [['t', false]] })); };
   useEffect(() => { load(); }, [id]);
   if (resched && a) return <BookModal o={{ patientId: a.patient_id || undefined, leadId: a.lead_id || undefined, docId: a.doctor_id || undefined, type: a.type, rescheduleId: a.id, spec: a.spec || undefined, packageId: a.package_id || undefined }} onClose={() => { setResched(false); onClose(); }} />;
   if (!a) return null;
+  if (ck) return <CheckInModal a={a} onClose={() => { setCk(false); load(); }} />;
   const setStatus = async (status: string, text: string, extra: any = {}) => {
+    if (['Arrived', 'With doctor', 'Done'].includes(status) && await checklistMissing(a)) return toast('Upload the pre-surgery checklist first (Surgeries › open the surgery)', 'err');
     try { await update('appointments', a.id, { status, ...extra }); await insert('appointment_events', { appointment_id: a.id, text, by_name: me?.name }); log(text, a.name); inv('appointments', 'appointment_events'); toast(`${a.name}: ${text}`); await load(); } catch (e: any) { toast(e.message, 'err'); }
   };
   const st = a.status;
   return <Modal title={a.name} onClose={onClose} footer={<>
-    {['Booked', 'Confirmed'].includes(st) && <><button className="btn" onClick={() => setStatus('Cancelled', 'Cancelled')}>Cancel visit</button><button className="btn" onClick={() => setResched(true)}>Reschedule</button></>}
+    {['Booked', 'Confirmed'].includes(st) && <><button className="btn" onClick={() => setCx('')}>Cancel visit</button><button className="btn" onClick={() => setResched(true)}>Reschedule</button></>}
     {st === 'Booked' && <button className="btn" onClick={() => setStatus('Confirmed', 'Confirmed by patient')}>Confirm</button>}
     {['Booked', 'Confirmed'].includes(st) && a.date <= today() && <button className="btn" onClick={() => setStatus('No-show', 'Marked no-show')}>No-show</button>}
-    {['Booked', 'Confirmed'].includes(st) && a.date === today() && <button className="btn pri" onClick={() => setStatus('Arrived', 'Checked in')}>Check in</button>}
-    {st === 'Arrived' && <button className="btn pri" onClick={() => setStatus('With doctor', 'Sent in to doctor', { room_id: rm || a.room_id })}>Send in</button>}
-    {st === 'With doctor' && <button className="btn pri" onClick={() => setStatus('Done', 'Visit finished')}>Finish visit</button>}
+    {['Booked', 'Confirmed'].includes(st) && a.date === today() && <button className="btn pri" onClick={() => setCk(true)}>Check in</button>}
+    {st === 'Arrived' && <button className="btn pri" onClick={async () => { await setStatus('With doctor', 'Sent in to doctor', { room_id: rm || a.room_id }); await stepTo(a, 'doctor', 'In', me?.name); }}>Send in</button>}
+    {st === 'With doctor' && <button className="btn pri" onClick={async () => { await setStatus('Done', 'Visit finished'); await stepTo(a, 'doctor', 'Done', me?.name); }}>Finish visit</button>}
   </>}>
     <div className="kvr"><span>When</span><b>{fdate(a.date)} {a.date.slice(0, 4)} · {hm(a.time)}</b></div>
     <div className="kvr"><span>Type</span><b>{a.type}</b></div>
     <div className="kvr"><span>Doctor</span><b>{doc(a.doctor_id).name}</b></div>
     <div className="kvr"><span>Room</span><b>{room(a.room_id)?.name || '—'}</b></div>
     <div className="kvr"><span>Status</span><b><ApptPill s={st} /></b></div>
+    {st === 'Cancelled' && (a as any).cancel_reason && <div className="kvr"><span>Cancel reason</span><b>{(a as any).cancel_reason}</b></div>}
+    {cx !== null && <div className="cxbox"><Field label="Why is this visit cancelled? (required)"><textarea rows={2} autoFocus value={cx} onChange={e => setCx(e.target.value)} placeholder="e.g. Patient travelling, will call back next week" /></Field>
+      <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}><button className="btn" onClick={() => setCx(null)}>Keep the visit</button><button className="btn danger" disabled={!cx.trim()} onClick={async () => { await setStatus('Cancelled', 'Cancelled · ' + cx.trim(), { cancel_reason: cx.trim(), cancelled_by: me?.name, cancelled_at: new Date().toISOString() }); setCx(null); }}>Cancel visit</button></div></div>}
     {st === 'Arrived' && <Field label="Send to room"><select value={rm} onChange={e => setRm(e.target.value)}><option value="">Choose room</option>{ref.rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></Field>}
-    {a.patient_id && <p><a className="lnk" href={`/patients/${a.patient_id}`}>Open patient file →</a></p>}
+    {a.patient_id && <p><Link className="lnk" to={`/patients/${a.patient_id}`} onClick={onClose}>Open patient file →</Link></p>}
     <h3 style={{ fontSize: 13, margin: '14px 0 6px' }}>History</h3>
     {ev.map(e => <div key={e.id} className="small" style={{ padding: '4px 0', borderTop: '1px solid var(--line)' }}><b>{e.text}</b> <span className="muted">· {e.by_name} · {new Date(e.t).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</span></div>)}
   </Modal>;
@@ -90,7 +102,7 @@ export function NewPatientModal({ initial = '', onClose, onCreated, leadId, form
   function useForm(fm: any) { const d = fm.data; setF((x: any) => ({ ...x, _form: fm.id, name: d.name || x.name, phone: d.phone || x.phone, gender: d.gender || x.gender, dob: d.dob || '', national_id: d.nationalId || '', address: d.address || '', height: d.height || '', weight: d.weight || '', blood: d.blood || '', allergies: d.allergies || 'None', chronic: d.chronicYN === 'Yes' ? d.chronic : 'None', source: (d.heard || []).join(', ') || x.source, intake: d })); }
   async function save() {
     if (!f.name.trim() || !f.phone.trim()) return toast('Name and mobile are required', 'err');
-    if (!/^01[0125]\d{8}$/.test(f.phone.replace(/\s/g, ''))) return toast('Enter an Egyptian mobile number, e.g. 01012345678', 'err');
+    const ph = normPhone('+20', f.phone); if (!ph) return toast('Enter a valid mobile: 01xxxxxxxxx for Egypt, or +<country code><number>', 'err'); f.phone = ph;
     if (!f.source.trim()) return toast('Where did the patient hear about us?', 'err');
     if (!f.stage) return toast('Choose the patient\'s stage', 'err');
     if (!f.doctor_id) return toast('Choose the doctor', 'err');
@@ -105,7 +117,7 @@ export function NewPatientModal({ initial = '', onClose, onCreated, leadId, form
       if (f._form) await update('form_submissions', f._form, { status: 'used', patient_id: p.id, reviewed_by: me?.id || null, reviewed_at: new Date().toISOString() });
       if (leadId) { await update('leads', leadId, { patient_id: p.id, status: 'Attended' }); await insert('lead_events', { lead_id: leadId, type: 'status', text: `Patient file ${fileNo} opened`, by_name: me?.name }); }
       log('Created patient file', `${p.name} · ${fileNo}`); inv('patients', 'leads', 'form_submissions');
-      toast(`File ${fileNo} created for ${p.name}`); onCreated ? onCreated(p) : onClose();
+      toast(`File ${fileNo} created for ${p.name}`); if (onCreated) onCreated(p); else { onClose(); openCreated({ kind: 'patient', id: p.id }); }
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   }
   return <Modal wide title="New patient file" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={save}>Create file</button></>}>

@@ -8,7 +8,8 @@ import { useUrlParam } from '../lib/urlparam';
 import { fdate, fdateY, kfmt, money, nf, sum } from '../lib/format';
 import { Icon, Modal, Search, Tabs } from '../components/ui';
 import { ChargeModal, DecideBtns, DiscountModal, PayModal, RefundModal, Statement } from '../components/money';
-import { balLabel } from '../lib/ledger';
+import { PLink } from '../components/clinic2';
+import { balLabel, balTxt } from '../lib/ledger';
 
 // Payments work like a bank account per patient: charges are debits, payments and approved discounts are credits.
 export default function Payments() {
@@ -63,25 +64,25 @@ export default function Payments() {
       <div className="perseg">{[['owe', 'Owes', owing.length], ['credit', 'In credit', credit.length], ['settled', 'Settled'], ['all', 'All', rows.length]].map(([k, l, n]: any) => <button key={k} className={af === k ? 'on' : ''} onClick={() => setAf(k)}>{l}{n != null && <span className="tcount">{n}</span>}</button>)}</div></div>
       <div className="tablewrap"><table><thead><tr><th>Patient</th><th className="num">Charges (debit)</th><th className="num">Paid (credit)</th><th className="num">Discounts</th><th className="num">Refunded</th><th className="num">Balance</th><th /></tr></thead><tbody>
         {AL.slice(0, lim).map(({ a, p }: any) => { const [bl, bc] = balLabel(+a.balance); return <tr key={p.id} style={{ cursor: 'pointer' }} onClick={() => setM({ k: 'acc', pid: p.id, name: p.name })}>
-          <td><b>{p.name}</b><div className="small muted">{p.file_no} · {p.phone}</div></td><td className="num">{nf(+a.charges)}</td><td className="num">{nf(+a.paid)}</td>
+          <td><b><PLink id={p.id} name={p.name} /></b><div className="small muted">{p.file_no} · {p.phone}</div></td><td className="num">{nf(+a.charges)}</td><td className="num">{nf(+a.paid)}</td>
           <td className="num">{+a.discounts ? nf(+a.discounts) : '—'}{+a.pending_discounts > 0 && <div className="small" style={{ color: 'var(--warn)' }}>{nf(+a.pending_discounts)} waiting</div>}</td><td className="num">{+a.refunded ? nf(+a.refunded) : '—'}</td>
           <td className="num"><b>{nf(Math.abs(+a.balance))}</b> <span className={'pill ' + bc}>{bl}</span></td>
           <td style={{ textAlign: 'right' }}>{+a.balance > 0.5 && <button className="btn sm pri" onClick={e => { e.stopPropagation(); setM({ k: 'pay', pid: p.id }); }}>Take payment</button>}</td></tr>; })}
         {!AL.length && <tr><td colSpan={7}><div className="empty">No patients here</div></td></tr>}</tbody>
-        {AL.length > 0 && <tfoot><tr><td><b>Total</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.charges))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.paid))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.discounts))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.refunded))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.balance))}</b></td><td /></tr></tfoot>}</table></div>
+        {AL.length > 0 && <tfoot><tr><td><b>Total</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.charges))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.paid))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.discounts))}</b></td><td className="num"><b>{nf(sum(AL, (x: any) => +x.a.refunded))}</b></td><td className="num"><b>{balTxt(sum(AL, (x: any) => +x.a.balance))}</b></td><td /></tr></tfoot>}</table></div>
       {AL.length > lim && <div style={{ textAlign: 'center', padding: 14 }}><button className="btn" onClick={() => setLim(lim + 60)}>Show more ({AL.length - lim} left)</button></div>}</div>}
 
     {tab === 'moves' && <div className="paym2"><div className="card flush"><div className="filters" style={{ padding: '14px 16px' }}><Search value={q} onChange={setQ} placeholder="Search patient or description" />
       <div className="perseg">{[['', 'All'], ['charge', 'Charges'], ['payment', 'Payments'], ['discount', 'Discounts'], ['refund', 'Refunds']].map(([k, l]) => <button key={k} className={mv === k ? 'on' : ''} onClick={() => setMv(k)}>{l}</button>)}</div></div>
       <div className="tablewrap"><table><thead><tr><th>Patient</th><th>Description</th><th className="num">Debit</th><th className="num">Credit</th></tr></thead><tbody>
         {byDay(ML.slice(0, lim), x => x.d).map(g => [<tr key={'d' + g.d} className="pdayh"><td colSpan={4}>{fdateY(g.d)}<span>in {nf(sum(g.l, x => x.credit))} · charged {nf(sum(g.l, x => x.debit))}</span></td></tr>,
-          ...g.l.map((x, i) => <tr key={g.d + i} style={{ cursor: 'pointer' }} onClick={() => setM({ k: 'acc', pid: x.pid, name: pn(x.pid) })}><td><b>{pn(x.pid)}</b></td><td>{x.text}{(x.sub || x.by) && <div className="small muted">{[x.sub, x.by].filter(Boolean).join(' · ')}</div>}</td><td className="num">{x.debit ? nf(x.debit) : ''}</td><td className="num">{x.credit ? <b style={{ color: 'var(--good)' }}>{nf(x.credit)}</b> : ''}</td></tr>)])}
+          ...g.l.map((x, i) => <tr key={g.d + i} style={{ cursor: 'pointer' }} onClick={() => setM({ k: 'acc', pid: x.pid, name: pn(x.pid) })}><td><b><PLink id={x.pid} name={pn(x.pid)} /></b></td><td>{x.text}{(x.sub || x.by) && <div className="small muted">{[x.sub, x.by].filter(Boolean).join(' · ')}</div>}</td><td className="num">{x.debit ? nf(x.debit) : ''}</td><td className="num">{x.credit ? <b style={{ color: 'var(--good)' }}>{nf(x.credit)}</b> : ''}</td></tr>)])}
         {!ML.length && <tr><td colSpan={4}><div className="empty">Nothing in this period</div></td></tr>}</tbody></table></div>
       {ML.length > lim && <div style={{ textAlign: 'center', padding: 14 }}><button className="btn" onClick={() => setLim(lim + 80)}>Show more ({ML.length - lim} left)</button></div>}</div>
       <div className="card"><div className="card-h"><h2>Collected by method</h2></div><HBars isMoney rows={Object.entries(pays.reduce((o: any, p: any) => { const k = String(p.method || 'Other').split(' · ')[0]; o[k] = (o[k] || 0) + +p.amount; return o; }, {})).sort((a: any, b: any) => b[1] - a[1]).map(([l, v]: any) => ({ l, v }))} /></div></div>}
 
     {tab === 'disc' && <div className="card flush"><div className="tablewrap"><table><thead><tr><th>Patient</th><th>Reason</th><th className="num">Amount</th><th>Asked by</th><th /></tr></thead><tbody>
-      {pend.map((d: any) => <tr key={d.id}><td><b>{pn(d.patient_id)}</b><div className="small muted">{fdate(d.date)}</div></td><td>{d.reason || '—'}</td><td className="num"><b>{nf(d.amount)}</b></td><td className="small">{d.by_name || '—'}</td>
+      {pend.map((d: any) => <tr key={d.id}><td><b><PLink id={d.patient_id} name={pn(d.patient_id)} /></b><div className="small muted">{fdate(d.date)}</div></td><td>{d.reason || '—'}</td><td className="num"><b>{nf(d.amount)}</b></td><td className="small">{d.by_name || '—'}</td>
         <td style={{ textAlign: 'right' }}>{role === 'admin' || role === 'subadmin' ? <DecideBtns d={d} /> : <span className="small muted">Waiting for admin</span>}</td></tr>)}
       {!pend.length && <tr><td colSpan={5}><div className="empty">No discounts waiting</div></td></tr>}</tbody></table></div></div>}
 
