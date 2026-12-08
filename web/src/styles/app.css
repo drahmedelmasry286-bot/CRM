@@ -1809,3 +1809,16 @@ td b.pos,b.pos{color:#1e9467}td b.neg,b.neg{color:#c9384f}
 .ph-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ph-two figure{margin:0}.ph-two img,.ph-two .ph-ph{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:12px;background:#f1f2f8}.ph-two figcaption{margin-top:6px;font-size:13px}
 .ph-prev{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.ph-prev div{position:relative}.ph-prev img{width:90px;height:110px;object-fit:cover;border-radius:8px}.ph-prev button{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;cursor:pointer}
 .pkx-r.hl{background:#fff8e1;box-shadow:0 0 0 2px #f2c94c;border-radius:10px;padding-left:10px;padding-right:10px;animation:hlp 1.6s ease 2}@keyframes hlp{50%{background:#fff1bf}}
+/* reception as a striped table, status colour on the left edge */
+.rctbl td{vertical-align:middle}.rctbl tr.rcrow td:first-child{box-shadow:inset 4px 0 0 var(--sc)}
+.rct-t b{font-size:15px;font-variant-numeric:tabular-nums}
+.rct-p{display:flex;align-items:center;gap:10px;min-width:170px}.rct-p>div{min-width:0}.rct-p .rc2-n{display:block;font-weight:700;white-space:nowrap}.rct-p .small{display:block}
+.rct-a{display:flex;gap:6px;align-items:center;justify-content:flex-end;white-space:nowrap}
+.rctbl .rc2-tags{display:flex;flex-wrap:wrap;gap:4px 8px;min-width:120px}.rctbl .jr-chips{min-width:150px}
+.rclay{grid-template-columns:minmax(0,1fr)!important}.rcside{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;align-items:start;margin-top:14px;position:static!important}
+.rctbl td.small{white-space:nowrap}
+.rct-v b{display:block;font-size:13px;font-weight:600;white-space:nowrap}.rct-v span{font-size:12px;color:var(--muted);white-space:nowrap}
+.rctbl th,.rctbl td{padding-left:12px!important;padding-right:12px!important}.rctbl .rc2-tags{min-width:90px}
+.rct-tin{font-size:12px;color:#3a6bd6;font-weight:600;margin-top:4px;white-space:nowrap}.rctbl .rc2-send{width:130px!important}
+.rctbl th,.rctbl td{padding-left:9px!important;padding-right:9px!important}.rct-p{min-width:150px}.rctbl .jr-chips{min-width:130px}.rctbl .rc2-tags{min-width:80px}
+.rct-a{flex-wrap:wrap;max-width:230px;margin-left:auto}

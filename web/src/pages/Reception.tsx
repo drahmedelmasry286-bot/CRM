@@ -93,24 +93,29 @@ export default function Reception() {
             {filtered && <button className="btn sm ghost" onClick={clear}>Clear filters</button>}
           </div>
         </div>
-        <div className="card flush rlist">{L.map(a => { const s = stg(a), sl = ST[s], tags: [string, string][] = []; const st = S(a); const w = whereIs(st);
+        <div className="card flush"><div className="tablewrap"><table className="rctbl"><thead><tr><th>Time</th><th>Patient</th><th>Visit</th><th>Status</th><th>Where / time in clinic</th><th>Notes</th><th /></tr></thead><tbody>
+          {L.map(a => { const s = stg(a), sl = ST[s], tags: [string, string][] = []; const st = S(a); const w = whereIs(st);
           const tin = evT(a.id, /Checked in/); const tout = evT(a.id, /Visit finished|Completed visit|Marked done/);
-          if (tin && ['station', 'wait', 'in'].includes(s)) tags.push(['info', `In clinic ${dur(minsBetween(tin))}`]);
-          if (tin && ['done', 'settle'].includes(s)) tags.push(['', `Spent ${dur(minsBetween(tin, tout || null))}`]);
+          const inClinic = tin && ['station', 'wait', 'in'].includes(s) ? `In clinic ${dur(minsBetween(tin))}` : tin && ['done', 'settle'].includes(s) ? `Spent ${dur(minsBetween(tin, tout || null))}` : '';
           if (['arrive', 'late', 'station', 'wait'].includes(s) && firstVisit(a)) tags.push(['violet', 'First visit']);
           if (['arrive', 'late', 'station', 'wait', 'in'].includes(s) && allergy(a.patient_id)) tags.push(['bad', 'Allergy']);
           if ((reqs as any[]).some(r => r.patient_id === a.patient_id)) tags.push(['warn', 'Doctor request']);
           if (s === 'in' && room(a.room_id)) tags.push(['info', room(a.room_id)!.name]);
-          return <div key={a.id} className={'rc2r ' + sl[1]}><div className="rc2-t">{hm(a.time)}</div>
-            <div className="rc2-w"><Avatar name={a.name} size={30} /><div><div className="rc2-top"><a className="rc2-n" href={a.patient_id ? `/patients/${a.patient_id}` : '#'} onClick={e => { e.preventDefault(); a.patient_id ? nav(`/patients/${a.patient_id}`) : setM({ k: 'appt', id: a.id }); }}>{a.name}</a><span className={'stpill ' + sl[1]}>{s === 'station' && w.text ? w.text : sl[0]}</span></div><span>{a.type} · {doc(a.doctor_id).name}</span>
-              {(st.length > 0 || tags.length > 0) && <div className="rc2-g">{st.length > 0 && <RouteChips steps={st} />}{tags.length > 0 && <div className="rc2-tags">{tags.map(([c, t]) => <span key={t} className={'rc2-tag ' + c}>{t}</span>)}</div>}</div>}</div></div>
-            <div className="rc2-a">
+          return <tr key={a.id} className={'rcrow ' + sl[1]}>
+            <td className="rct-t"><b>{hm(a.time)}</b></td>
+            <td><div className="rct-p"><Avatar name={a.name} size={28} /><div><a className="rc2-n" href={a.patient_id ? `/patients/${a.patient_id}` : '#'} onClick={e => { e.preventDefault(); a.patient_id ? nav(`/patients/${a.patient_id}`) : setM({ k: 'appt', id: a.id }); }}>{a.name}</a><span className="small muted">{a.phone}</span></div></div></td>
+            <td className="rct-v"><b>{a.type}</b><span>{doc(a.doctor_id).name}</span></td>
+            <td><span className={'stpill ' + sl[1]}>{s === 'station' && w.text ? w.text : sl[0]}</span></td>
+            <td>{st.length > 0 && <RouteChips steps={st} />}{inClinic && <div className="rct-tin">{inClinic}</div>}{!st.length && !inClinic && <span className="muted small">—</span>}</td>
+            <td>{tags.length > 0 ? <div className="rc2-tags">{tags.map(([c, t]) => <span key={t} className={'rc2-tag ' + c}>{t}</span>)}</div> : <span className="muted small">—</span>}</td>
+            <td><div className="rct-a">
               {['arrive', 'late'].includes(s) && isToday && <button className="btn sm pri" onClick={() => setM({ k: 'checkin', a })}><Icon n="check" s={13} />Check in</button>}
               {['station', 'wait'].includes(s) && <select className="rc2-send" value="" aria-label="Send in to a room" onChange={e => e.target.value && act(a, 'With doctor', 'Sent in to doctor', { room_id: e.target.value })}><option value="">Send to doctor…</option>{ref.rooms.filter(r => r.type !== 'Surgery' && !busyRooms.has(r.id) && (!a.branch_id || !r.branch_id || r.branch_id === a.branch_id) && (!(r.doctors || []).length || (r.doctors || []).includes(a.doctor_id || ''))).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}
               {['station', 'wait', 'settle'].includes(s) && moneyOk && owes(a.patient_id) > 0 && <button className={'btn sm ' + (s === 'settle' ? 'pri' : '')} onClick={() => setM({ k: 'pay', pid: a.patient_id })} title={`Collect ${nf(owes(a.patient_id))} EGP`}><Icon n="money" s={13} />Collect {nf(owes(a.patient_id))}</button>}
               <button className="iconbtn sm" aria-label="More" onClick={() => setM({ k: 'appt', id: a.id })}><Icon n="more" s={15} /></button>
-            </div></div>; })}
-          {!L.length && <div className="empty">{filtered ? 'No patient matches these filters' : 'No bookings on this day'}</div>}</div>
+            </div></td></tr>; })}
+          {!L.length && <tr><td colSpan={7}><div className="empty">{filtered ? 'No patient matches these filters' : 'No bookings on this day'}</div></td></tr>}
+        </tbody></table></div></div>
         <div className="rclegend">{Object.entries(ST).filter(([k]) => k !== 'settle' || moneyOk).map(([k, [l, c]]) => <span key={k} className={c}><i />{l}</span>)}</div>
       </div>
       <aside className="rcside">
