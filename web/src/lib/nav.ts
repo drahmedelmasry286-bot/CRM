@@ -6,7 +6,7 @@ export const NAV: (NavItem | { sec: string })[] = [
   { id: 'action', label: 'Action center', path: '/action', icon: 'action', roles: ['admin','subadmin','agent','supervisor','reception','doctor','drassist','nurse','nurseassist','accountant','marketing','lab'] },
   { id: 'reports', label: 'Reports & analytics', path: '/reports', icon: 'reports', roles: ['admin','subadmin','supervisor','marketing','accountant'] },
   { sec: 'Leads & marketing' },
-  { id: 'leads', label: 'Leads & calls', path: '/leads', icon: 'leads', roles: ['admin','subadmin','agent','supervisor','marketing'] },
+  { id: 'leads', label: 'Leads & calls', path: '/leads', icon: 'leads', roles: ['admin','subadmin','agent','supervisor','marketing','reception'] },
   { id: 'leadops', label: 'Lead operations', path: '/lead-ops', icon: 'leadops', roles: ['admin','subadmin','supervisor','agent'] },
   { id: 'whatsapp', label: 'WhatsApp templates', path: '/whatsapp', icon: 'whatsapp', roles: ['admin','subadmin','supervisor','marketing'] },
   { sec: 'Patients' },
