@@ -11,6 +11,7 @@ import Patients from './pages/Patients';
 import PatientFile from './pages/PatientFile';
 import Appointments from './pages/Appointments';
 import Stations from './pages/Stations';
+import Diets from './pages/Diets';
 import BookingsLog from './pages/BookingsLog';
 import Reception from './pages/Reception';
 import Queue from './pages/Queue';
@@ -60,6 +61,7 @@ function Shell() {
       <Route path="followups" element={<Guard page="followups" el={<Followups />} />} />
       <Route path="appointments" element={<Guard page="calendar" el={<Appointments />} />} />
       <Route path="reception" element={<Guard page="reception" el={<Reception />} />} />
+      <Route path="diets" element={<Guard page="diets" el={<Diets />} />} />
       <Route path="stations" element={<Guard page="stations" el={<Stations />} />} />
       <Route path="bookings-log" element={<Guard page="bookingslog" el={<BookingsLog />} />} />
       <Route path="queue" element={<Guard page="queue" el={<Queue />} />} />

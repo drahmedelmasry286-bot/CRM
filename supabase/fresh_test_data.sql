@@ -15,7 +15,7 @@ do $$ declare t text; begin
   -- empty every data table that exists (some only exist after later migrations)
   foreach t in array array['appointment_events','material_use','appointments','waitlist','tasks','payments','refunds','discounts','installments','packages','invoices',
     'inbody','measurements','lab_results','prescriptions','preop_assessments','postop_visits','doctor_notes','attachments','form_submissions','booking_requests',
-    'lead_events','lead_calls','lead_callbacks','expenses','deposits','day_closings','wa_log','audit_log','notifications','action_state','doctor_delays','doctor_blocks','visit_steps','doctor_requests','patient_posts','surgery_followups','surgery_costs','patient_photos'] loop
+    'lead_events','lead_calls','lead_callbacks','expenses','deposits','day_closings','wa_log','audit_log','notifications','action_state','doctor_delays','doctor_blocks','visit_steps','doctor_requests','patient_posts','surgery_followups','surgery_costs','patient_photos','diet_checkins','patient_diets'] loop
     if to_regclass('public.' || t) is not null then execute format('truncate table %I restart identity cascade', t); end if;
   end loop;
 end $$;
@@ -346,6 +346,27 @@ do $$ begin
       ('TSC3', 'TK4', 'Anaesthesia', 'Dr. Anaesthesia 1', 8000, true, pg_temp.td() - 38, 'Accountant'),
       ('TSC4', 'TK4', 'Assistant', 'Assistant 1', 2000, false, null, 'Accountant'),
       ('TSC5', 'TK4', 'Materials', 'Staplers & trocars', 9500, true, pg_temp.td() - 40, 'Accountant');
+  end if;
+end $$;
+
+-- ---------- 13d. diet plans ----------
+do $$ begin
+  if to_regclass('public.patient_diets') is not null then
+    insert into patient_diets (id, patient_id, template_id, name, kind, phase, start_date, end_date, status, plan, notes, by_name)
+    select v.id, v.pid, t.id, t.name, t.kind, t.phase, v.st, case when t.duration_days is null then null else v.st + t.duration_days - 1 end, v.status,
+      jsonb_build_object('description', t.description, 'duration_days', t.duration_days, 'calories', t.calories, 'protein_g', t.protein_g, 'carbs_g', t.carbs_g, 'fat_g', t.fat_g, 'water_l', t.water_l, 'meals', t.meals, 'rules', to_jsonb(t.rules), 'avoid', to_jsonb(t.avoid), 'supplements', to_jsonb(t.supplements)),
+      v.note, v.by_name
+    from (values
+      ('TPD1', 'T6',  'DT_S3',  pg_temp.td() - 26, 'Done',   null, 'Dr. Mona Farouk'),
+      ('TPD2', 'T6',  'DT_S4',  pg_temp.td() - 12, 'Active', 'Lactose intolerant: use lactose-free milk', 'Dr. Mona Farouk'),
+      ('TPD3', 'T1',  'DT_PRE', pg_temp.td() - 3,  'Active', null, 'Dr. Ahmed El Masry'),
+      ('TPD4', 'T3',  'DT_1200', pg_temp.td() - 40, 'Active', null, 'Dr. Mona Farouk')
+    ) as v(id, pid, tid, st, status, note, by_name) join diet_templates t on t.id = v.tid;
+    insert into diet_checkins (id, patient_diet_id, patient_id, date, weight, adherence, note, by_name) values
+      ('TDC1', 'TPD2', 'T6', pg_temp.td() - 12, 106.5, 4, 'Started soft food, tolerating well', 'Dr. Mona Farouk'),
+      ('TDC2', 'TPD2', 'T6', pg_temp.td() - 5,  104.0, 5, 'No vomiting, protein target reached', 'Dr. Mona Farouk'),
+      ('TDC3', 'TPD4', 'T3', pg_temp.td() - 40, 92.0, 4, null, 'Dr. Mona Farouk'),
+      ('TDC4', 'TPD4', 'T3', pg_temp.td() - 20, 89.0, 3, 'Weekend eating out', 'Dr. Mona Farouk');
   end if;
 end $$;
 

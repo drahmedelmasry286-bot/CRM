@@ -1,5 +1,5 @@
 // Patient account screens: statement, take payment, discount, refund, extra charge.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/app';
 import { fetchRows, insert, newId, update, useInvalidate, useRows } from '../lib/db';
 import { fdateY, money, nf, today } from '../lib/format';
@@ -25,12 +25,25 @@ export function Statement({ pid, name }: { pid: string; name?: string }) {
   const { role, can } = useApp(); const { E, t } = usePatientEntries(pid);
   const [m, setM] = useState(''); const [show, setShow] = useState<'all' | 'charge' | 'payment' | 'discount'>('all');
   const [bl, bc] = balLabel(t.balance); const admin = role === 'admin' || role === 'subadmin';
+  // used / unused value of every charge: a course of sessions is used session by session, a surgery once it is done
+  const { data: pk = [] } = useRows<any>('packages', { filters: [['patient_id', 'eq', pid]] });
+  const { data: ap = [] } = useRows<any>('appointments', { select: 'id,package_id,status', filters: [['patient_id', 'eq', pid]] });
+  const use = useMemo(() => { const m: Record<string, { used: number; unused: number; note: string }> = {};
+    E.filter(e => e.kind === 'charge').forEach(e => { const k = (pk as any[]).find(x => x.invoice_id === e.id); const price = e.debit;
+      if (!k) { m[e.id] = { used: price, unused: 0, note: '' }; return; }
+      const n = Math.max(1, +k.session_count || 1), done = (ap as any[]).filter(a => a.package_id === k.id && a.status === 'Done').length, back = +k.refunded_sessions || 0;
+      const unit = price / n, left = k.status === 'Cancelled' ? 0 : Math.max(0, n - done - back);
+      m[e.id] = { used: Math.round(done * unit), unused: Math.round(left * unit), note: k.type === 'Surgery' ? (done ? 'Surgery done' : 'Surgery not done yet') : `${done} of ${n} sessions used${back ? ` · ${back} given back` : ''}` }; });
+    return m; }, [E, pk, ap]);
+  const used = Object.values(use).reduce((x, u) => x + u.used, 0), unused = Object.values(use).reduce((x, u) => x + u.unused, 0);
   const L = [...E].reverse().filter(e => show === 'all' || e.kind === show || (show === 'charge' && e.kind === 'refund'));
   return <div>
     <div className="acc-hero">
       <div className={'acc-bal ' + (t.balance > 0.5 ? 'owe' : 'ok')}><span>Balance</span><b>{money(Math.abs(t.balance))}</b><em className={'pill ' + bc}>{bl}</em></div>
       <div><span>Charges</span><b>{nf(t.charges + t.refunded)}</b></div>
       <div><span>Paid</span><b>{nf(t.paid)}</b></div>
+      <div className="acc-used"><span>Used</span><b>{nf(used)}</b><em className="small">services given</em></div>
+      <div className="acc-unused"><span>Unused</span><b>{nf(unused)}</b><em className="small">charged, not given yet</em></div>
       {t.returned > 0 && <div><span>Returned (unused)</span><b>{nf(t.returned)}</b></div>}
       <div><span>Discounts</span><b>{nf(t.disc)}</b>{t.pending > 0 && <em className="small">{nf(t.pending)} waiting approval</em>}</div>
       {can('payments') && <div className="acc-acts">
@@ -43,15 +56,17 @@ export function Statement({ pid, name }: { pid: string; name?: string }) {
     </div>
     <div className="card flush acc-print">
       <div className="filters" style={{ padding: '12px 16px' }}><b>{name ? name + ' · ' : ''}Account statement</b><div className="perseg" style={{ marginInlineStart: 'auto' }}>{([['all', 'All'], ['charge', 'Charges'], ['payment', 'Payments'], ['discount', 'Discounts']] as const).map(([k, l]) => <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{l}</button>)}</div></div>
-      <div className="tablewrap"><table className="acc-tbl"><thead><tr><th>Date</th><th>Description</th><th className="num">Debit (charge)</th><th className="num">Credit (paid)</th><th className="num">Balance</th>{admin && <th />}</tr></thead><tbody>
+      <div className="tablewrap"><table className="acc-tbl"><thead><tr><th>Date</th><th>Description</th><th className="num">Debit (charge)</th><th className="num">Used</th><th className="num">Unused</th><th className="num">Credit (paid)</th><th className="num">Balance</th>{admin && <th />}</tr></thead><tbody>
         {L.map(e => <tr key={e.kind + e.id} className={'k-' + e.kind + (e.counts ? '' : ' off')}>
           <td className="small">{fdateY(e.date)}</td>
-          <td><b>{e.text}</b>{e.status && e.status !== 'Approved' && <span className={'pill ' + (e.status === 'Pending' ? 'p-warn' : 'p-bad')} style={{ marginInlineStart: 8 }}>{e.status === 'Pending' ? 'Waiting approval' : 'Rejected'}</span>}{e.sub && <div className="small muted">{e.sub}</div>}</td>
-          <td className="num">{e.debit ? nf(e.debit) : ''}</td><td className="num">{e.credit ? nf(e.credit) : ''}</td>
+          <td><b>{e.text}</b>{e.status && e.status !== 'Approved' && <span className={'pill ' + (e.status === 'Pending' ? 'p-warn' : 'p-bad')} style={{ marginInlineStart: 8 }}>{e.status === 'Pending' ? 'Waiting approval' : 'Rejected'}</span>}{e.sub && <div className="small muted">{e.sub}{use[e.id]?.note ? ' · ' + use[e.id].note : ''}</div>}</td>
+          <td className="num">{e.debit ? nf(e.debit) : ''}</td>
+          <td className="num">{use[e.id] ? <span className="u-used">{nf(use[e.id].used)}</span> : ''}</td><td className="num">{use[e.id] ? <span className={use[e.id].unused ? 'u-unused' : 'muted'}>{nf(use[e.id].unused)}</span> : ''}</td>
+          <td className="num">{e.credit ? nf(e.credit) : ''}</td>
           <td className="num"><b className={(e.bal || 0) > 0.5 ? 'neg' : (e.bal || 0) < -0.5 ? 'pos' : ''}>{balTxt(e.bal || 0)}</b></td>
           {admin && <td style={{ textAlign: 'right' }}>{e.kind === 'discount' && e.status === 'Pending' && <DecideBtns d={e.raw} />}</td>}</tr>)}
-        {!L.length && <tr><td colSpan={6}><div className="empty">No charges or payments yet</div></td></tr>}
-      </tbody>{E.length > 0 && <tfoot><tr><td colSpan={2}><b>Total</b></td><td className="num"><b>{nf(t.charges + t.refunded)}</b></td><td className="num"><b>{nf(t.paid + t.disc + t.returned)}</b></td><td className="num"><b>{balTxt(t.balance)}</b></td>{admin && <td />}</tr></tfoot>}</table></div>
+        {!L.length && <tr><td colSpan={8}><div className="empty">No charges or payments yet</div></td></tr>}
+      </tbody>{E.length > 0 && <tfoot><tr><td colSpan={2}><b>Total</b></td><td className="num"><b>{nf(t.charges + t.refunded)}</b></td><td className="num"><b className="u-used">{nf(used)}</b></td><td className="num"><b className="u-unused">{nf(unused)}</b></td><td className="num"><b>{nf(t.paid + t.disc + t.returned)}</b></td><td className="num"><b>{balTxt(t.balance)}</b></td>{admin && <td />}</tr></tfoot>}</table></div>
     </div>
     {m === 'pay' && <PayModal patientId={pid} onClose={() => setM('')} />}
     {m === 'disc' && <DiscountModal patientId={pid} onClose={() => setM('')} />}
