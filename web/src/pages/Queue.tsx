@@ -12,6 +12,8 @@ import { AddServiceModal } from '../components/modals';
 import { RxModal } from './PatientFile';
 import { DayPick } from '../components/DayPick';
 import { DrRequestModal, DrRequests } from '../components/clinic2';
+import { SHOW_SESSIONS } from '../lib/visits';
+import { DoctorSummary, NotesForMe, TeamNote } from '../components/drview';
 import { AssignDietModal, DietSheetModal, canEditDiet } from '../components/diet';
 import { RouteChips } from '../components/journey';
 import { stepsOf, stepTo, whereIs, type Step } from '../lib/journey';
@@ -53,13 +55,14 @@ export default function Queue() {
     return <button key={a.id} className={'ql ' + (cur?.id === a.id ? 'on ' : '') + 'k-' + kind} onClick={() => setSel(a.id)}><b className="num">{hm(a.time)}</b><div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}><div className="ql-n">{a.name}{isFirst(a) && <> <i className="dotv" title="First visit" /></>}{allergy(a) && <> <i className="dotr" title="Allergy" /></>}</div><div className="small ell">{a.type}{a.spec ? ' · ' + (ref.specs.find(s => s.id === a.spec)?.name || '') : ''}</div><div className="small muted ell">{room(a.room_id)?.name ? room(a.room_id)!.name + ' · ' : ''}{sub}</div></div></button>; };
   const grp = (t: string, list: Appointment[], kind: string, emp: string) => <div className="qg"><div className="qg-h">{t}<span>{list.length}</span></div>{list.map(a => item(a, kind))}{!list.length && <div className="qg-e">{emp}</div>}</div>;
   return <div>
+    <NotesForMe />
     <div className="qtop card">
       <div className="row" style={{ gap: 12, flex: 1, minWidth: 0 }}><Avatar name={D.name} size={40} /><div><b style={{ fontSize: 16 }}>{D.name}</b><div className="small muted">{fdate(T)} · {h ? `${fromMin(Math.round(h[0] * 60))}–${fromMin(Math.round(h[1] * 60))}` : 'Day off'}{dl > 0 && <> · <span className="tbad">{dl} min late</span></>}</div></div>
         {!own && <select style={{ width: 'auto' }} value={dId} onChange={e => { setDId(e.target.value); setSel(null); }} aria-label="Doctor">{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}<DayPick value={T} onChange={x => { setT(x); setSel(null); }} /></div>
       <div className="qstat"><div><b>{done.filter(a => a.status === 'Done').length}<small>/{all.length}</small></b><span>seen</span></div><div><b className={wait.length ? 'tw' : ''}>{wait.length}</b><span>waiting</span></div><div><b>{later.length}</b><span>to come</span></div><div><b>{avgD}<small>m</small></b><span>avg visit</span></div><div><b>{finish}</b><span>finish</span></div></div>
       <div className="row" style={{ gap: 8 }}><button className="btn" onClick={() => setModal('delay')}><Icon n="clock" />Running late</button><button className="btn pri" disabled={!wait.length} onClick={callNext}><Icon n="arrow" />Call next{wait.length ? ' · ' + wait[0].name.split(' ')[0] : ''}</button></div>
     </div>
-    <div className="qkind">{([['appt', 'Appointments', 'calendar'], ['session', 'Sessions', 'sessions'], ['surgery', 'Surgeries', 'surgeries']] as [Kind, string, string][]).map(([kk, n, icn]) => <button key={kk} className={k === kk ? 'on' : ''} onClick={() => setK(kk)}><Icon n={icn} s={16} /><b>{n}</b><span>{all0.filter(a => qKind(a) === kk && !['Done', 'No-show'].includes(a.status)).length} left · {all0.filter(a => qKind(a) === kk).length} today</span></button>)}</div>
+    <div className="qkind">{([['appt', 'Appointments', 'calendar'], ['session', 'Sessions', 'sessions'], ['surgery', 'Surgeries', 'surgeries']] as [Kind, string, string][]).filter(x => SHOW_SESSIONS || x[0] !== 'session').map(([kk, n, icn]) => <button key={kk} className={k === kk ? 'on' : ''} onClick={() => setK(kk)}><Icon n={icn} s={16} /><b>{n}</b><span>{all0.filter(a => qKind(a) === kk && !['Done', 'No-show'].includes(a.status)).length} left · {all0.filter(a => qKind(a) === kk).length} today</span></button>)}</div>
     <div className="qlay">
       <aside className="card qside">{grp('With you', now, 'now', 'Room is free')}{grp('Waiting', wait, 'wait', 'No one waiting')}{grp('Later today', later, 'later', 'No more appointments')}{grp('Finished', done, 'done', 'None yet')}</aside>
       <section style={{ minWidth: 0 }}>{cur ? <Snapshot a={cur} steps={stepsOf(vsteps, cur.id)} evAt={evAt} isFirst={isFirst(cur)} onCallIn={() => setStatus(cur, 'With doctor', 'Sent in to the doctor')} onFinish={() => setModal('finish')} canEdit={clinicalWrite} canRx={cap('rx.write')} money={money} nav={nav} /> : <div className="card empty"><Icon n="reception" s={30} /><h2 style={{ marginTop: 8 }}>No patients today</h2></div>}
@@ -74,6 +77,7 @@ export default function Queue() {
 function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx, money, nav }: { a: Appointment; steps: Step[]; evAt: (a: Appointment, re: RegExp) => string | undefined; isFirst: boolean; onCallIn: () => void; onFinish: () => void; canEdit: boolean; canRx: boolean; money: boolean; nav: (p: string) => void }) {
   const { ref, room, clinical, role } = useApp(); const [rx, setRx] = useState(false); const [rq, setRq] = useState(false); const [dt, setDt] = useState(''); const T = today();
   const { data: diets = [] } = useRows<any>('patient_diets', { filters: [['patient_id', 'eq', a.patient_id || '_'], ['status', 'eq', 'Active']] }, !!a.patient_id); const diet = diets[0];
+
   const pid = a.patient_id || '';
   const { data: P } = useRows<Patient>('patients', { filters: [['id', 'eq', pid]] }, !!pid);
   const p = P?.[0];
@@ -91,7 +95,7 @@ function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx,
     <div className="muted small" style={{ marginTop: 4 }}>{p ? `${p.gender || ''}${p.dob ? ' · ' + age(p.dob) + ' years' : ''} · File ${p.file_no}` : 'No file yet · opens at check-in'} · {a.type} at {hm(a.time)}{room(a.room_id) ? ' · ' + room(a.room_id)!.name : ''}</div></div></div>;
   const acts = <div className="qs-acts">{st === 'Arrived' && <button className="btn pri" onClick={onCallIn}><Icon n="arrow" />Call in now</button>}
     {st === 'With doctor' && canEdit && <button className="btn pri" onClick={onFinish}><Icon n="check" />Finish visit</button>}
-    {p && canRx && <button className="btn" onClick={() => setRx(true)}><Icon n="file" />Prescription</button>}{p && canEdit && <button className="btn" onClick={() => setRq(true)}><Icon n="flag" />Request</button>}{p && canEditDiet(role) && <button className="btn" onClick={() => setDt(diet ? 'menu' : 'new')}><Icon n="pill" />Diet plan</button>}{p && <button className="btn" onClick={() => nav(`/patients/${p.id}`)}><Icon n="patients" />Full file</button>}</div>;
+    {p && canRx && <button className="btn" onClick={() => setRx(true)}><Icon n="file" />Prescription</button>}{p && canEdit && <button className="btn" onClick={() => setRq(true)}><Icon n="flag" />Ask / note to team</button>}{p && canEditDiet(role) && <button className="btn" onClick={() => setDt(diet ? 'menu' : 'new')}><Icon n="pill" />Diet plan</button>}{p && <button className="btn" onClick={() => nav(`/patients/${p.id}`)}><Icon n="patients" />Full file</button>}</div>;
   if (!pid) { const L = lead?.[0]; return <div className="card qs">{head}{acts}<div className="qs-grid"><div className="qs-box"><h3>From the call center</h3>{L ? <dl className="kv"><dt>Came from</dt><dd>{L.source} · {L.campaign || '—'}</dd><dt>Goal</dt><dd>{L.form?.goal || '—'}</dd><dt>Weight</dt><dd>{L.form?.weight || '—'}</dd><dt>City</dt><dd>{L.form?.city || '—'}</dd></dl> : <div className="small muted">Walk-in, no lead record</div>}</div>
     <div className="qs-box"><h3>Before you start</h3><ul className="qs-list"><li>Intake form and questionnaire are filled at check-in</li><li>InBody is taken before the consultation</li><li>Use Finish visit to add the surgery or a plan</li></ul></div></div></div>; }
   if (!p) return <div className="card qs">{head}<div className="empty small">Loading…</div></div>;
@@ -116,6 +120,8 @@ function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx,
       <div><span>BMI</span><b>{last ? bmi(+last.weight, m.height) ?? '—' : '—'}</b><em>{m.height ? m.height + ' cm' : 'height missing'}</em></div>
       <div><span>Excess weight lost</span><b>{ewl != null ? ewl + '%' : '—'}</b><em>{op ? 'target 50% at 6 m' : 'no surgery yet'}</em></div>
       <div><span>Stage</span><b className="sm">{stage}</b><em>{op ? op.name : ' '}</em></div></div>
+    {clinical && <div className="qs-team"><div className="qs-qh"><h3>From the team</h3><span className="small muted">what the assistant, labs and nutrition wrote</span><button className="lnk" onClick={() => nav(`/patients/${p.id}`)}>Full patient file →</button></div><DoctorSummary P={p} apptId={a.id} steps={steps} /></div>}
+    {canEdit && <div className="qs-team"><div className="qs-qh"><h3>Ask for something or leave a note</h3><span className="small muted">reception, the assistant, nutrition or the lab see it right away</span></div><TeamNote P={p} apptId={a.id} /></div>}
     {clinical ? <div className="qs-grid">
       <div className="qs-box"><h3>Medical background</h3><dl className="kv"><dt>Chronic</dt><dd>{(it.chronicYN === 'Yes' && it.chronic) || m.chronic || 'None'}</dd><dt>Previous surgery</dt><dd>{m.pastSurgeries || 'None'}</dd><dt>Allergies</dt><dd className={al ? 'tbad' : ''}>{al || 'None'}</dd><dt>Blood type</dt><dd>{m.blood || '—'}</dd></dl>
         <h3 style={{ marginTop: 14 }}>Current medications</h3>{lines.length ? <ul className="qs-list">{lines.map((l: any, i: number) => <li key={i}><b>{l.name}</b> · {l.freq}</li>)}</ul> : <div className="small muted">None</div>}
@@ -130,7 +136,7 @@ function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx,
         <h3 style={{ marginTop: 14 }}>Next appointment</h3>{nv ? <div className="small"><b>{fdate(nv.date)} · {hm(nv.time)}</b> · {nv.type}</div> : <div className="small muted">Not booked · reception books it at checkout</div>}</div>
     </div> : <div className="small muted" style={{ padding: 16 }}>Medical details are hidden for your role.</div>}
     <div style={{ marginTop: 12 }}><DrRequests pid={p.id} compact /></div>
-    {rx && <RxModal P={p} onClose={() => setRx(false)} />}{rq && <DrRequestModal P={p} apptId={a.id} onClose={() => setRq(false)} />}
+    {rx && <RxModal P={p} onClose={() => setRx(false)} />}{rq && <Modal wide title={'Ask for something or leave a note · ' + p.name} onClose={() => setRq(false)}><TeamNote P={p} apptId={a.id} onSent={() => setRq(false)} /></Modal>}
     {dt === 'new' && <AssignDietModal P={p} onClose={() => setDt('')} />}{dt === 'edit' && diet && <AssignDietModal P={p} edit={diet} onClose={() => setDt('')} />}{dt === 'sheet' && diet && <DietSheetModal P={p} d={diet} onClose={() => setDt('')} />}
     {dt === 'menu' && diet && <Modal title={'Diet plan · ' + p.name} onClose={() => setDt('')}><p style={{ marginTop: 0 }}>{p.name.split(' ')[0]} is on <b>{diet.name}</b> since {fdate(diet.start_date)}.</p><div className="bk-choose">
       <button onClick={() => setDt('edit')}><Icon n="note" s={20} /><b>Edit this plan</b><span>Change meals, calories or rules for this patient</span></button>

@@ -4,19 +4,22 @@
 import { supabase } from './supabase';
 import { fetchRows, insert, insertMany, newId } from './db';
 import type { Appointment } from './types';
+import { kindOf, VISITS } from './visits';
 
-export type Station = 'lab' | 'inbody' | 'nurse' | 'doctor';
-export const ORDER: Station[] = ['lab', 'inbody', 'nurse', 'doctor'];
+export type Station = 'lab' | 'inbody' | 'assistant' | 'nutrition' | 'nurse' | 'doctor';
+export const ORDER: Station[] = ['lab', 'inbody', 'assistant', 'nutrition', 'nurse', 'doctor'];
 export const ST_INFO: Record<Station, { label: string; who: string; icon: string }> = {
   lab: { label: 'Labs', who: 'Lab doctor', icon: 'drop' },
-  inbody: { label: 'InBody', who: "Doctor's assistant", icon: 'scale' },
+  inbody: { label: 'InBody', who: 'InBody', icon: 'scale' },
+  assistant: { label: 'Assistant', who: "Doctor's assistant", icon: 'note' },
+  nutrition: { label: 'Nutrition', who: 'Nutritionist', icon: 'pill' },
   nurse: { label: 'Nurse', who: 'Nurse', icon: 'pill' },
-  doctor: { label: 'Doctor', who: 'Doctor', icon: 'patients' },
+  doctor: { label: 'Dr. Ahmed', who: 'Doctor', icon: 'patients' },
 };
 export interface Step { id: string; appointment_id: string; patient_id: string | null; date: string; station: Station; seq: number; status: 'Waiting' | 'In' | 'Done' | 'Skipped'; note: string | null; by_name: string | null; started_at: string | null; done_at: string | null; created_at?: string }
 
 /** Station roles: which station a staff role works at by default. */
-export const roleStation = (role?: string | null): Station => role === 'lab' ? 'lab' : role === 'drassist' ? 'inbody' : role === 'nurse' || role === 'nurseassist' ? 'nurse' : 'doctor';
+export const roleStation = (role?: string | null): Station => role === 'lab' ? 'lab' : role === 'drassist' ? 'assistant' : role === 'nutrition' ? 'nutrition' : role === 'nurse' || role === 'nurseassist' ? 'inbody' : 'doctor';
 
 export const stepsOf = (all: Step[], apptId: string) => all.filter(s => s.appointment_id === apptId).sort((a, b) => a.seq - b.seq);
 const open = (s: Step) => s.status === 'Waiting' || s.status === 'In';
@@ -33,7 +36,7 @@ export function whereIs(steps: Step[]): { step: Step | null; text: string; cls: 
 export const isReady = (steps: Step[], s: Step) => steps.filter(x => x.seq < s.seq).every(x => !open(x));
 
 /** Default route at check-in by visit type. */
-export const defaultRoute = (type: string): Station[] => /consult/i.test(type) ? ['inbody', 'doctor'] : /follow/i.test(type) ? ['inbody', 'doctor'] : ['doctor'];
+export const defaultRoute = (a: Appointment): Station[] => { const k = kindOf(a); return k ? [...VISITS[k].route] : a.type === 'Surgery' ? [] : ['doctor']; };
 
 export async function startRoute(a: Appointment, stations: Station[], by?: string | null) {
   const list = ORDER.filter(s => stations.includes(s));

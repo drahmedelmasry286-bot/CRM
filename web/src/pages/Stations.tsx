@@ -11,7 +11,11 @@ import { Avatar, Field, Icon, Modal } from '../components/ui';
 import { DayPick } from '../components/DayPick';
 import { RouteChips } from '../components/journey';
 import { PLink } from '../components/clinic2';
-import type { Appointment } from '../lib/types';
+import type { Appointment, Patient } from '../lib/types';
+import { byTurn, isLate, kindOf, VISITS } from '../lib/visits';
+import { LabModal, SheetModal } from '../components/sheets';
+import { NotesForMe } from '../components/drview';
+import { PostopModal } from '../components/ClinicalForms';
 
 let LAST: Station | null = null;
 export default function Stations() {
@@ -37,30 +41,56 @@ export default function Stations() {
       log(`${ST_INFO[s.station].label} ${status}`, a.name); inv('visit_steps', 'appointments', 'appointment_events'); toast(`${a.name}: ${ST_INFO[s.station].label} ${status === 'In' ? 'called in' : status === 'Done' ? 'done' : 'skipped'}`);
     } catch (e: any) { toast(e.message, 'err'); }
   };
-  const card = (s: Step, kind: 'ready' | 'in' | 'coming' | 'done') => { const a = A(s.appointment_id)!; const w = whereIs(S(s));
-    return <div key={s.id} className={'stq-c k-' + kind}>
-      <div className="stq-h"><Avatar name={a.name} size={34} /><div style={{ minWidth: 0, flex: 1 }}><PLink id={a.patient_id} name={a.name} className="stq-n" /><span className="small muted">{a.type} · {doc(a.doctor_id).name} · {hm(a.time)}</span></div>
-        {kind === 'ready' && <span className={'stq-t' + (minsBetween(since(s)) > 20 ? ' bad' : '')}>waiting {dur(minsBetween(since(s)))}</span>}
+  const { data: pats = [] } = useRows<Patient>('patients', { filters: [['id', 'in', [...new Set(appts.map(x => x.patient_id).filter(Boolean))] as string[]]] }, appts.length > 0);
+  const { data: forms = [] } = useRows<any>('clinic_forms', { select: 'id,patient_id,kind,date,appointment_id', filters: [['date', 'eq', day]] });
+  const P = (id?: string | null) => pats.find(p => p.id === id) || null;
+  const turn = (xs: Step[]) => { const order = byTurn(xs.map(s => A(s.appointment_id)!)).map(a => a.id); return [...xs].sort((x, y) => order.indexOf(x.appointment_id) - order.indexOf(y.appointment_id)); };
+  const filled = (a: Appointment, k: string) => (forms as any[]).some(f => f.patient_id === a.patient_id && f.kind === k);
+  const toDoctor = async (s: Step) => { const a = A(s.appointment_id)!; try { await stepTo(a, 'doctor', 'Waiting', me?.name); await insert('appointment_events', { appointment_id: a.id, text: `${ST_INFO[s.station].label}: needs Dr. Ahmed`, by_name: me?.name }); inv('visit_steps', 'appointment_events'); toast(`${a.name} added to Dr. Ahmed's queue`); } catch (e: any) { toast(e.message, 'err'); } };
+  const tools = (s: Step) => { const a = A(s.appointment_id)!; const p = P(a.patient_id); if (!p) return null; const post = kindOf(a) === 'postop' || kindOf(a) === 'postop_labs';
+    return <>
+      {s.station === 'lab' && <button className="btn sm" onClick={() => setM({ k: 'lab', s, p })}><Icon n="drop" s={13} />Lab sheet</button>}
+      {s.station === 'inbody' && <button className="btn sm" onClick={() => nav(`/patients/${a.patient_id}?tab=results`)}><Icon n="scale" s={13} />InBody</button>}
+      {s.station === 'assistant' && (post ? <button className="btn sm" onClick={() => setM({ k: 'postop', s, p })}><Icon n="note" s={13} />Post-op visit</button> : <button className={'btn sm' + (filled(a, 'questionnaire') ? '' : ' warnb')} onClick={() => setM({ k: 'sheet', kind: 'questionnaire', s, p })}><Icon n="note" s={13} />{filled(a, 'questionnaire') ? 'Questionnaire ✓' : 'Questionnaire'}</button>)}
+      {s.station === 'nutrition' && <><button className="btn sm" onClick={() => setM({ k: 'sheet', kind: 'nutrition', s, p })}><Icon n="note" s={13} />{filled(a, 'nutrition') ? 'Nutrition sheet ✓' : 'Nutrition sheet'}</button><button className="btn sm ghost" onClick={() => nav(`/patients/${a.patient_id}?tab=diet`)}>Diet plan</button></>}
+      {(s.station === 'assistant' || s.station === 'nutrition') && !S(s).some(x => x.station === 'doctor') && <button className="btn sm ghost" onClick={() => toDoctor(s)}>Needs Dr. Ahmed</button>}
+    </>; };
+  const GROUPS: [string, string, Step[], string][] = [['in', 'With you', inn, 'No one with you'], ['ready', 'Ready for you · in turn', turn(ready), 'No one waiting'], ['coming', 'Coming (still at another station)', turn(coming), 'No one on the way'], ['done', 'Done today', done, 'None yet']];
+  const row = (s: Step, kind: string, i: number) => { const a = A(s.appointment_id)!; const w = whereIs(S(s)); const k = kindOf(a);
+    return <tr key={s.id} className={'stq-r k-' + kind}>
+      <td className="num stq-no">{kind === 'ready' ? i + 1 : ''}</td>
+      <td><div className="rct-p"><Avatar name={a.name} size={28} /><div><PLink id={a.patient_id} name={a.name} className="rc2-n" /><span className="small muted">{a.phone}</span></div></div></td>
+      <td>{k ? <span className={'vk tone-' + VISITS[k].tone}>{VISITS[k].short}</span> : <span className="small">{a.type}</span>}</td>
+      <td className="small"><b>{hm(a.time)}</b>{a.arrived_at && <div className="muted">came {new Date(a.arrived_at).toTimeString().slice(0, 5)}{isLate(a) && <span className="late-t">late</span>}</div>}</td>
+      <td><RouteChips steps={S(s)} /></td>
+      <td className="small">{kind === 'ready' && <span className={'stq-t' + (minsBetween(since(s)) > 20 ? ' bad' : '')}>waiting {dur(minsBetween(since(s)))}</span>}
         {kind === 'in' && <span className="stq-t in">with you {dur(minsBetween(s.started_at))}</span>}
         {kind === 'done' && <span className="stq-t ok">{s.status === 'Skipped' ? 'skipped' : `took ${dur(minsBetween(s.started_at || s.done_at, s.done_at))}`}</span>}
-        {kind === 'coming' && <span className="stq-t">{w.text || 'not here yet'}</span>}</div>
-      <RouteChips steps={S(s)} />
-      {s.note && <div className="stq-note"><Icon n="note" s={13} />{s.note}</div>}
-      <div className="stq-a">
+        {kind === 'coming' && <span className="stq-t">{w.text || 'not here yet'}</span>}
+        {s.note && <div className="stq-note"><Icon n="note" s={12} />{s.note}</div>}</td>
+      <td><div className="stq-a">
         {kind === 'ready' && <><button className="btn sm pri" onClick={() => move(s, 'In')}><Icon n="arrow" s={13} />Call in</button><button className="btn sm ghost" onClick={() => move(s, 'Skipped')}>Skip</button></>}
         {kind === 'coming' && <button className="btn sm ghost" onClick={() => move(s, 'In')}>Take now</button>}
         {kind === 'in' && <button className="btn sm pri" onClick={() => setM({ k: 'done', s })}><Icon n="check" s={13} />Done</button>}
-        <button className="btn sm" onClick={() => setM({ k: 'note', s })}><Icon n="note" s={13} />Note / comment</button>
-        {a.patient_id && (s.station === 'lab' || s.station === 'inbody') && <button className="btn sm ghost" onClick={() => nav(`/patients/${a.patient_id}?tab=results`)}>{s.station === 'lab' ? 'Enter lab results' : 'Enter InBody'} →</button>}
-      </div></div>; };
-  const col = (t: string, xs: Step[], kind: 'ready' | 'in' | 'coming' | 'done', emp: string) => <div className={'stq-col c-' + kind}><div className="stq-ch"><b>{t}</b><span>{xs.length}</span></div>{xs.map(s => card(s, kind))}{!xs.length && <div className="stq-e">{emp}</div>}</div>;
+        {kind !== 'done' && tools(s)}
+        <button className="btn sm ghost" onClick={() => setM({ k: 'note', s })}>Note</button>
+      </div></td></tr>; };
   const cnt = (x: Station) => steps.filter(s => s.station === x && (s.status === 'Waiting' || s.status === 'In') && (!dc || A(s.appointment_id)?.doctor_id === dc)).length;
   return <div>
-    <div className="pagebar"><div className="stq-tabs">{ORDER.map(x => <button key={x} className={st === x ? 'on' : ''} onClick={() => setSt(x)}><Icon n={ST_INFO[x].icon} s={16} /><b>{ST_INFO[x].label}</b><span>{ST_INFO[x].who}</span>{cnt(x) > 0 && <em>{cnt(x)}</em>}</button>)}</div>
+    <NotesForMe />
+    <div className="pagebar"><div className="stq-tabs">{ORDER.filter(x => x !== 'nurse' || steps.some(s => s.station === 'nurse')).map(x => <button key={x} className={st === x ? 'on' : ''} onClick={() => setSt(x)}><Icon n={ST_INFO[x].icon} s={16} /><b>{ST_INFO[x].label}</b><span>{ST_INFO[x].who}</span>{cnt(x) > 0 && <em>{cnt(x)}</em>}</button>)}</div>
       <div className="row" style={{ gap: 8 }}><select style={{ width: 'auto' }} value={dc} onChange={e => setDc(e.target.value)} aria-label="Doctor"><option value="">All doctors</option>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select><DayPick value={day} onChange={setDay} /></div></div>
-    <div className="stq">{col('With you', inn, 'in', 'No one with you')}{col('Ready for you', ready, 'ready', 'No one waiting')}{col('Coming (still at another station)', coming, 'coming', 'No one on the way')}{col('Done today', done, 'done', 'None yet')}</div>
+    <div className="stq-sum">{GROUPS.map(([k, l, xs]) => <div key={k} className={'stq-sc c-' + k}><b>{xs.length}</b><span>{l.split(' · ')[0]}</span></div>)}</div>
+    <div className="card flush"><div className="tablewrap"><table className="stq-tbl"><thead><tr><th>#</th><th>Patient</th><th>Visit</th><th>Booked / came</th><th>Route</th><th>Time</th><th /></tr></thead>
+      {GROUPS.map(([k, l, xs, emp]) => <tbody key={k}><tr className={'stq-g c-' + k}><td colSpan={7}><b>{l}</b> <span>{xs.length}</span></td></tr>
+        {xs.map((s, i) => row(s, k, i))}{!xs.length && <tr className="stq-e"><td colSpan={7}>{emp}</td></tr>}</tbody>)}
+    </table></div></div>
+    <p className="small muted">Patients are called in turn by their booked time. Whoever came late goes after the ones who were already waiting.</p>
     {m?.k === 'done' && <DoneModal s={m.s} a={A(m.s.appointment_id)!} onClose={() => setM(null)} onDone={(note) => { move(m.s, 'Done', note); setM(null); }} />}
     {m?.k === 'note' && <NoteModal s={m.s} a={A(m.s.appointment_id)!} onClose={() => setM(null)} />}
+    {m?.k === 'sheet' && <SheetModal P={m.p} kind={m.kind} apptId={m.s.appointment_id} row={null} onClose={() => setM(null)} />}
+    {m?.k === 'lab' && <LabModal P={m.p} tp={kindOf(A(m.s.appointment_id)!) === 'new' ? 'first' : '6m'} apptId={m.s.appointment_id} onClose={() => setM(null)} />}
+    {m?.k === 'postop' && <PostopModal P={m.p} onClose={() => setM(null)} />}
   </div>;
 }
 

@@ -7,10 +7,11 @@ import { insert, newId, remove, update, useInvalidate, useRows } from '../lib/db
 import { addDays, age, daysBetween, fdateY, nf, today } from '../lib/format';
 import type { Patient } from '../lib/types';
 import { Field, Icon, Modal } from './ui';
+import { FOODS, FOOD_CATS, MEAL_SLOTS, PRESET_AVOID, PRESET_RULES, PRESET_SUPP, STRUCTURES, type Food } from '../lib/foods';
 import { waNumber } from './clinic2';
 
 export const DIET_KINDS = ['Post-op', 'Pre-op', 'Weight loss', 'Low carb', 'Keto', 'Diabetic', 'High protein', 'Maintenance', 'Other'];
-export interface Item { food: string; qty?: string; note?: string }
+export interface Item { food: string; qty?: string; note?: string; base?: string; n?: number; kcal?: number; p?: number; c?: number; f?: number }
 export interface Meal { slot: string; time?: string; items: Item[] }
 export interface Plan { description?: string; duration_days?: number | null; calories?: number | null; protein_g?: number | null; carbs_g?: number | null; fat_g?: number | null; water_l?: number | null; meals: Meal[]; rules: string[]; avoid: string[]; supplements: string[] }
 export const planOf = (t: any): Plan => ({ description: t.description || '', duration_days: t.duration_days ?? null, calories: t.calories ?? null, protein_g: t.protein_g ?? null, carbs_g: t.carbs_g ?? null, fat_g: t.fat_g ?? null, water_l: t.water_l ?? null, meals: JSON.parse(JSON.stringify(t.meals || [])), rules: [...(t.rules || [])], avoid: [...(t.avoid || [])], supplements: [...(t.supplements || [])] });
@@ -36,8 +37,8 @@ export function PlanView({ p }: { p: Plan }) {
   return <div className="dplan">
     {p.description && <p className="dplan-d">{p.description}</p>}
     <Macros p={p} />
-    <div className="dmeals">{p.meals.map((m, i) => <div key={i} className="dmeal"><div className="dmeal-h"><b>{m.slot}</b>{m.time && <span>{m.time}</span>}</div>
-      <ul>{m.items.map((it, j) => <li key={j}><span>{it.food}</span>{it.qty && <em>{it.qty}</em>}{it.note && <small>{it.note}</small>}</li>)}</ul></div>)}</div>
+    <div className="dmeals">{p.meals.map((m, i) => { const mk = m.items.reduce((s, it) => s + (+(it.kcal || 0)) * (it.n || 1), 0); return <div key={i} className="dmeal"><div className="dmeal-h"><b>{m.slot}</b>{mk > 0 && <span className="dmeal-k">{Math.round(mk)} kcal</span>}{m.time && <span>{m.time}</span>}</div>
+      <ul>{m.items.map((it, j) => <li key={j}><span>{it.food}</span>{it.qty && <em>{it.qty}</em>}{it.note && <small>{it.note}</small>}</li>)}</ul></div>; })}</div>
     <div className="dlists">
       {p.rules.length > 0 && <div className="dlx do"><h4>Do</h4><ul>{p.rules.map((r, i) => <li key={i}>{r}</li>)}</ul></div>}
       {p.avoid.length > 0 && <div className="dlx dont"><h4>Avoid</h4><ul>{p.avoid.map((r, i) => <li key={i}>{r}</li>)}</ul></div>}
@@ -47,33 +48,90 @@ export function PlanView({ p }: { p: Plan }) {
 }
 
 /* ---------------- editor: used for templates and for a patient's own plan ---------------- */
-function Lines({ label, v, set, ph }: { label: string; v: string[]; set: (x: string[]) => void; ph: string }) {
-  return <Field label={label}><div className="dlines">{v.map((x, i) => <div key={i} className="dline"><input value={x} onChange={e => set(v.map((y, j) => j === i ? e.target.value : y))} /><button type="button" className="iconbtn sm" aria-label="Remove" onClick={() => set(v.filter((_, j) => j !== i))}><Icon n="x" s={12} /></button></div>)}
-    <button type="button" className="btn sm ghost" onClick={() => set([...v, ''])}><Icon n="plus" s={13} />{ph}</button></div></Field>;
+const r1 = (x: number) => Math.round(x * 10) / 10;
+const itemTot = (it: Item) => ({ kcal: (+(it.kcal || 0)) * (it.n || 1), p: (+(it.p || 0)) * (it.n || 1), c: (+(it.c || 0)) * (it.n || 1), f: (+(it.f || 0)) * (it.n || 1) });
+const sumItems = (items: Item[]) => items.reduce((s, it) => { const t = itemTot(it); return { kcal: s.kcal + t.kcal, p: s.p + t.p, c: s.c + t.c, f: s.f + t.f }; }, { kcal: 0, p: 0, c: 0, f: 0 });
+const qtyText = (base: string, n: number) => !base ? '' : n === 1 ? base : `${n} × ${base}`;
+
+/** Search box with the common foods: type to filter, arrows + Enter to pick, or keep any text you type. */
+function FoodPicker({ value, onText, onPick, autoFocus }: { value: string; onText: (t: string) => void; onPick: (f: Food) => void; autoFocus?: boolean }) {
+  const [open, setOpen] = useState(false); const [hi, setHi] = useState(0); const [cat, setCat] = useState('');
+  const q = value.trim().toLowerCase();
+  const L = FOODS.filter(f => (!cat || f.cat === cat) && (!q || f.name.toLowerCase().includes(q) || f.cat.toLowerCase().includes(q))).slice(0, 60);
+  const pick = (f: Food) => { onPick(f); setOpen(false); };
+  return <div className="fp" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false); }}>
+    <input value={value} autoFocus={autoFocus} placeholder="Search food or type your own" onFocus={() => setOpen(true)} onChange={e => { onText(e.target.value); setOpen(true); setHi(0); }}
+      onKeyDown={e => { if (!open) return; if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(L.length - 1, h + 1)); } else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(0, h - 1)); } else if (e.key === 'Enter' && L[hi]) { e.preventDefault(); pick(L[hi]); } else if (e.key === 'Escape') setOpen(false); }} />
+    {open && <div className="fp-pop" tabIndex={-1}>
+      <div className="fp-cats">{['', ...FOOD_CATS].map(c => <button type="button" key={c || 'all'} className={cat === c ? 'on' : ''} onMouseDown={e => e.preventDefault()} onClick={() => setCat(c)}>{c || 'All'}</button>)}</div>
+      <div className="fp-list">{L.map((f, i) => <button type="button" key={f.name} className={'fp-i' + (i === hi ? ' hi' : '')} onMouseEnter={() => setHi(i)} onMouseDown={e => e.preventDefault()} onClick={() => pick(f)}>
+        <span className="fp-n"><b>{f.name}</b><em>{f.cat} · {f.qty}</em></span><span className="fp-k">{f.kcal} kcal<em>{f.p} g protein</em></span></button>)}
+        {!L.length && <div className="fp-none">No match. Keep typing: your own food is fine too.</div>}</div>
+    </div>}
+  </div>;
 }
+
+/** Picked items as chips, the common ones one click away, and a box for your own. */
+function ChipList({ label, v, set, presets, tone }: { label: string; v: string[]; set: (x: string[]) => void; presets: string[]; tone: string }) {
+  const [t, setT] = useState(''); const add = (x: string) => { const y = x.trim(); if (y && !v.includes(y)) set([...v, y]); setT(''); };
+  const sug = presets.filter(x => !v.includes(x));
+  return <div className={'chl ' + tone}><div className="chl-h">{label}<span>{v.length}</span></div>
+    <div className="chl-on">{v.map((x, i) => <span key={i} className="chl-c">{x}<button type="button" aria-label={'Remove ' + x} onClick={() => set(v.filter((_, j) => j !== i))}>×</button></span>)}{!v.length && <span className="small muted">Nothing yet</span>}</div>
+    <div className="chl-add"><input value={t} onChange={e => setT(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(t); } }} placeholder="Type and press Enter" /><button type="button" className="btn sm" disabled={!t.trim()} onClick={() => add(t)}>Add</button></div>
+    {sug.length > 0 && <div className="chl-sug">{sug.map(x => <button type="button" key={x} onClick={() => add(x)}>+ {x}</button>)}</div>}
+  </div>;
+}
+
 export function PlanEditor({ p, set }: { p: Plan; set: (p: Plan) => void }) {
+  const [focus, setFocus] = useState<string>('');
   const n = (k: keyof Plan) => (e: any) => set({ ...p, [k]: e.target.value === '' ? null : +e.target.value });
   const setMeal = (i: number, m: Meal) => set({ ...p, meals: p.meals.map((x, j) => j === i ? m : x) });
+  const setItem = (i: number, j: number, it: Item) => setMeal(i, { ...p.meals[i], items: p.meals[i].items.map((x, k) => k === j ? it : x) });
   const move = (i: number, d: number) => { const a = [...p.meals]; const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; set({ ...p, meals: a }); };
-  return <div className="ded">
-    <Field label="Short description (shown to the patient)"><textarea rows={2} value={p.description || ''} onChange={e => set({ ...p, description: e.target.value })} /></Field>
-    <div className="ded-n">
-      <Field label="Calories / day"><input type="number" value={p.calories ?? ''} onChange={n('calories')} /></Field>
-      <Field label="Protein (g)"><input type="number" value={p.protein_g ?? ''} onChange={n('protein_g')} /></Field>
-      <Field label="Carbs (g)"><input type="number" value={p.carbs_g ?? ''} onChange={n('carbs_g')} /></Field>
-      <Field label="Fat (g)"><input type="number" value={p.fat_g ?? ''} onChange={n('fat_g')} /></Field>
-      <Field label="Water (L)"><input type="number" step="0.5" value={p.water_l ?? ''} onChange={n('water_l')} /></Field>
-      <Field label="Duration (days)"><input type="number" value={p.duration_days ?? ''} onChange={n('duration_days')} placeholder="ongoing" /></Field>
+  const addFood = (i: number) => { setMeal(i, { ...p.meals[i], items: [...p.meals[i].items, { food: '', qty: '', n: 1 }] }); setFocus(`${i}-${p.meals[i].items.length}`); };
+  const tot = sumItems(p.meals.flatMap(m => m.items));
+  const tgt: [string, keyof Plan, number, string][] = [['Calories', 'calories', tot.kcal, 'kcal'], ['Protein', 'protein_g', tot.p, 'g'], ['Carbs', 'carbs_g', tot.c, 'g'], ['Fat', 'fat_g', tot.f, 'g']];
+  const useTotals = () => set({ ...p, calories: Math.round(tot.kcal), protein_g: Math.round(tot.p), carbs_g: Math.round(tot.c), fat_g: Math.round(tot.f) });
+  return <div className="ded2">
+    <div className="ded2-main">
+      <Field label="Short description (shown to the patient)"><textarea rows={2} value={p.description || ''} onChange={e => set({ ...p, description: e.target.value })} placeholder="e.g. Soft, moist foods that are easy to chew. Protein first at every meal." /></Field>
+      {!p.meals.length ? <div className="dstart"><h3>How is the day built?</h3><p className="small muted">Pick a structure to start; you can add, rename and reorder meals after.</p>
+        <div className="dstart-g">{STRUCTURES.map(st => <button type="button" key={st.name} onClick={() => set({ ...p, meals: st.slots.map(([slot, time]) => ({ slot, time, items: [{ food: '', qty: '', n: 1 }] })) })}><b>{st.name}</b><span>{st.desc}</span><em>{st.slots.map(x => x[0]).join(' · ')}</em></button>)}</div></div>
+      : <>
+        <div className="ded-h"><h3>Meals</h3><span className="small muted">{p.meals.length} meal{p.meals.length > 1 ? 's' : ''} · {Math.round(tot.kcal)} kcal · {r1(tot.p)} g protein planned</span></div>
+        {p.meals.map((m, i) => { const mt = sumItems(m.items); return <div key={i} className="mc">
+          <div className="mc-h">
+            <input className="mc-slot" list="diet-slots" value={m.slot} onChange={e => setMeal(i, { ...m, slot: e.target.value })} placeholder="Meal name" aria-label="Meal name" />
+            <input className="mc-time" list="diet-times" value={m.time || ''} onChange={e => setMeal(i, { ...m, time: e.target.value })} placeholder="Time" aria-label="Time" />
+            <span className="mc-tot">{Math.round(mt.kcal)} kcal · {r1(mt.p)} g protein</span>
+            <div className="grow" /><button type="button" className="iconbtn sm" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button type="button" className="iconbtn sm" aria-label="Move down" disabled={i === p.meals.length - 1} onClick={() => move(i, 1)}>↓</button><button type="button" className="iconbtn sm" aria-label="Remove meal" onClick={() => set({ ...p, meals: p.meals.filter((_, j) => j !== i) })}><Icon n="x" s={13} /></button></div>
+          <div className="mc-t"><div className="mc-th"><span>Food</span><span>Portions</span><span>Amount</span><span className="num">kcal</span><span className="num">Protein</span><span>Note</span><span /></div>
+            {m.items.map((it, j) => { const t = itemTot(it); return <div key={j} className="mc-r">
+              <FoodPicker value={it.food} autoFocus={focus === `${i}-${j}`} onText={x => setItem(i, j, { ...it, food: x })} onPick={f => setItem(i, j, { ...it, food: f.name, base: f.qty, qty: qtyText(f.qty, it.n || 1), kcal: f.kcal, p: f.p, c: f.c, f: f.f })} />
+              <select value={it.n || 1} onChange={e => { const k = +e.target.value; setItem(i, j, { ...it, n: k, qty: it.base ? qtyText(it.base, k) : it.qty }); }} aria-label="Portions">{[0.5, 1, 1.5, 2, 3, 4].map(k => <option key={k} value={k}>{k === 0.5 ? '½' : k === 1.5 ? '1½' : k}</option>)}</select>
+              <input value={it.qty || ''} onChange={e => setItem(i, j, { ...it, qty: e.target.value, base: undefined })} placeholder="e.g. 100 g" aria-label="Amount" />
+              <span className="num mc-k">{it.kcal != null ? Math.round(t.kcal) : '—'}</span><span className="num mc-k">{it.p != null ? r1(t.p) + ' g' : '—'}</span>
+              <input value={it.note || ''} onChange={e => setItem(i, j, { ...it, note: e.target.value })} placeholder="optional" aria-label="Note" />
+              <button type="button" className="iconbtn sm" aria-label="Remove food" onClick={() => setMeal(i, { ...m, items: m.items.filter((_, k) => k !== j) })}><Icon n="x" s={12} /></button></div>; })}
+          </div>
+          <button type="button" className="btn sm ghost" onClick={() => addFood(i)}><Icon n="plus" s={13} />Add food</button>
+        </div>; })}
+        <div className="mc-add">{MEAL_SLOTS.slice(0, 6).map(([slot, time], k) => <button type="button" key={k} className="btn sm" onClick={() => set({ ...p, meals: [...p.meals, { slot, time, items: [{ food: '', qty: '', n: 1 }] }] })}><Icon n="plus" s={12} />{slot}</button>)}</div>
+      </>}
+      <datalist id="diet-slots">{[...new Set(MEAL_SLOTS.map(x => x[0]))].map(x => <option key={x} value={x} />)}</datalist>
+      <datalist id="diet-times">{['07:00', '08:00', '09:00', '10:30', '11:00', '13:00', '14:00', '16:00', '17:00', '19:00', '20:00', '21:30', '22:00', 'Every 15 min', 'Every 2 hours'].map(x => <option key={x} value={x} />)}</datalist>
+      <div className="chl-g"><ChipList label="Do" tone="do" v={p.rules} set={x => set({ ...p, rules: x })} presets={PRESET_RULES} /><ChipList label="Avoid" tone="dont" v={p.avoid} set={x => set({ ...p, avoid: x })} presets={PRESET_AVOID} /><ChipList label="Supplements" tone="sup" v={p.supplements} set={x => set({ ...p, supplements: x })} presets={PRESET_SUPP} /></div>
     </div>
-    <div className="ded-h"><h3>Meals</h3><button type="button" className="btn sm" onClick={() => set({ ...p, meals: [...p.meals, { slot: 'Meal', time: '', items: [{ food: '', qty: '' }] }] })}><Icon n="plus" s={13} />Add meal</button></div>
-    {p.meals.map((m, i) => <div key={i} className="ded-m">
-      <div className="ded-mh"><input className="ded-slot" value={m.slot} onChange={e => setMeal(i, { ...m, slot: e.target.value })} placeholder="Breakfast" /><input className="ded-time" value={m.time || ''} onChange={e => setMeal(i, { ...m, time: e.target.value })} placeholder="08:00" />
-        <div className="grow" /><button type="button" className="iconbtn sm" aria-label="Move up" onClick={() => move(i, -1)}>↑</button><button type="button" className="iconbtn sm" aria-label="Move down" onClick={() => move(i, 1)}>↓</button><button type="button" className="iconbtn sm" aria-label="Remove meal" onClick={() => set({ ...p, meals: p.meals.filter((_, j) => j !== i) })}><Icon n="x" s={13} /></button></div>
-      {m.items.map((it, j) => <div key={j} className="ded-i"><input value={it.food} placeholder="Food" onChange={e => setMeal(i, { ...m, items: m.items.map((x, k) => k === j ? { ...x, food: e.target.value } : x) })} /><input value={it.qty || ''} placeholder="Amount" onChange={e => setMeal(i, { ...m, items: m.items.map((x, k) => k === j ? { ...x, qty: e.target.value } : x) })} /><input value={it.note || ''} placeholder="Note" onChange={e => setMeal(i, { ...m, items: m.items.map((x, k) => k === j ? { ...x, note: e.target.value } : x) })} />
-        <button type="button" className="iconbtn sm" aria-label="Remove item" onClick={() => setMeal(i, { ...m, items: m.items.filter((_, k) => k !== j) })}><Icon n="x" s={12} /></button></div>)}
-      <button type="button" className="btn sm ghost" onClick={() => setMeal(i, { ...m, items: [...m.items, { food: '', qty: '' }] })}><Icon n="plus" s={13} />Add food</button>
-    </div>)}
-    <div className="grid3"><Lines label="Do" v={p.rules} set={x => set({ ...p, rules: x })} ph="Add rule" /><Lines label="Avoid" v={p.avoid} set={x => set({ ...p, avoid: x })} ph="Add item" /><Lines label="Supplements" v={p.supplements} set={x => set({ ...p, supplements: x })} ph="Add supplement" /></div>
+    <aside className="ded2-side">
+      <h4>Daily targets</h4>
+      {tgt.map(([l, k, plan, u]) => { const t = +(p[k] as any || 0); const pc = t ? Math.min(130, plan / t * 100) : 0; return <div key={k} className="tg">
+        <div className="tg-h"><span>{l}</span><label><input type="number" value={(p[k] as any) ?? ''} onChange={n(k)} placeholder="—" aria-label={l + ' target'} />{u}</label></div>
+        <div className="tg-b"><i className={pc > 110 ? 'over' : pc >= 90 ? 'ok' : ''} style={{ width: Math.min(100, pc) + '%' }} /></div>
+        <div className="tg-s">Planned {k === 'calories' ? Math.round(plan) : r1(plan)} {u}{t ? ` · ${Math.round(plan / t * 100)}%` : ''}</div></div>; })}
+      <button type="button" className="btn sm" style={{ width: '100%', justifyContent: 'center' }} disabled={!tot.kcal} onClick={useTotals}>Use planned numbers as targets</button>
+      <div className="tg-2"><Field label="Water (L / day)"><input type="number" step="0.5" value={p.water_l ?? ''} onChange={n('water_l')} /></Field><Field label="Duration (days)"><input type="number" value={p.duration_days ?? ''} onChange={n('duration_days')} placeholder="ongoing" /></Field></div>
+      <p className="small muted" style={{ margin: 0 }}>Numbers for foods from the list are approximate, per usual portion. Your own foods count as — until you add them to the list.</p>
+    </aside>
   </div>;
 }
 const clean = (p: Plan): Plan => ({ ...p, meals: p.meals.filter(m => m.slot.trim()).map(m => ({ ...m, items: m.items.filter(i => i.food.trim()) })), rules: p.rules.filter(x => x.trim()), avoid: p.avoid.filter(x => x.trim()), supplements: p.supplements.filter(x => x.trim()) });
@@ -81,7 +139,7 @@ const clean = (p: Plan): Plan => ({ ...p, meals: p.meals.filter(m => m.slot.trim
 export function TemplateModal({ t, onClose }: { t?: any; onClose: () => void }) {
   const { me, toast, log } = useApp(); const inv = useInvalidate();
   const [name, setName] = useState(t?.name || ''); const [kind, setKind] = useState(t?.kind || 'Weight loss'); const [phase, setPhase] = useState(t?.phase || ''); const [active, setActive] = useState(t?.active !== false);
-  const [p, setP] = useState<Plan>(t ? planOf(t) : { meals: [{ slot: 'Breakfast', time: '08:00', items: [{ food: '', qty: '' }] }, { slot: 'Lunch', time: '14:00', items: [{ food: '', qty: '' }] }, { slot: 'Dinner', time: '20:00', items: [{ food: '', qty: '' }] }], rules: [], avoid: [], supplements: [] });
+  const [p, setP] = useState<Plan>(t ? planOf(t) : { meals: [], rules: [], avoid: [], supplements: [] });
   const [busy, setBusy] = useState(false);
   const save = async () => {
     if (!name.trim()) return toast('Write the template name', 'err');
@@ -126,7 +184,7 @@ export function AssignDietModal({ P, onClose, edit }: { P: Patient; onClose: () 
   };
   return <Modal wide title={edit ? 'Edit diet plan · ' + P.name : 'Start a diet · ' + P.name} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button>{p && <button className="btn pri" disabled={busy} onClick={save}>{edit ? 'Save plan' : 'Start diet'}</button>}</>}>
     {!edit && <>
-      <div className="ded-h"><h3>1 · Choose a ready template</h3><button type="button" className="btn sm ghost" onClick={() => { setTid(''); setName('Custom diet'); setP({ meals: [{ slot: 'Breakfast', time: '08:00', items: [{ food: '', qty: '' }] }], rules: [], avoid: [], supplements: [] }); }}>Start from blank</button></div>
+      <div className="ded-h"><h3>1 · Choose a ready template</h3><button type="button" className="btn sm ghost" onClick={() => { setTid(''); setName('Custom diet'); setP({ meals: [], rules: [], avoid: [], supplements: [] }); }}>Start from blank</button></div>
       <div className="perseg" style={{ marginBottom: 8, flexWrap: 'wrap' }}><button type="button" className={!kind ? 'on' : ''} onClick={() => setKind('')}>All</button>{DIET_KINDS.filter(k => tpl.some((t: any) => t.kind === k)).map(k => <button type="button" key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{k}</button>)}</div>
       <div className="dpick">{L.map((t: any) => <button type="button" key={t.id} className={'dpick-c' + (tid === t.id ? ' on' : '')} onClick={() => pick(t)}><KindTag k={t.kind} /><b>{t.name}</b><span>{[t.calories ? `${nf(t.calories)} kcal` : '', t.protein_g ? `${t.protein_g} g protein` : '', t.duration_days ? `${t.duration_days} days` : 'ongoing'].filter(Boolean).join(' · ')}</span></button>)}</div>
       {cur.length > 0 && <p className="small" style={{ color: '#b4540f' }}>{P.name.split(' ')[0]} is on “{(cur as any[])[0].name}”. Starting a new diet ends that one.</p>}

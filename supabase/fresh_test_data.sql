@@ -28,7 +28,11 @@ insert into staff (id, name, role, email, phone, doctor_id, active, shift_from, 
 select 'lb1', 'Dr. Lab', 'lab', 'lab@clinic.example', '01030014521', null, true, '09:00'::time, '17:00'::time
 where exists (select 1 from pg_constraint where conname = 'staff_role_check' and pg_get_constraintdef(oid) like '%lab%')
 on conflict (id) do nothing;
-update staff set active = (id in ('u1', 'r1', 'du1', 'da1', 'lb1'));
+insert into staff (id, name, role, email, phone, doctor_id, active, shift_from, shift_to)
+select 'nu1', 'Dr. Amira Samy', 'nutrition', 'nutrition@clinic.example', '01030014522', 'd1', true, '13:00'::time, '18:00'::time
+where exists (select 1 from pg_constraint where conname = 'staff_role_check' and pg_get_constraintdef(oid) like '%nutrition%')
+on conflict (id) do nothing;
+update staff set active = (id in ('u1', 'r1', 'du1', 'da1', 'lb1', 'nu1'));
 update staff set name = 'InBody Assistant', role = 'drassist', doctor_id = 'd1' where id = 'da1';
 update staff set name = 'Clinic Admin', role = 'admin' where id = 'u1';
 update staff set name = 'Reception', role = 'reception' where id = 'r1';
@@ -367,6 +371,34 @@ do $$ begin
       ('TDC2', 'TPD2', 'T6', pg_temp.td() - 5,  104.0, 5, 'No vomiting, protein target reached', 'Dr. Mona Farouk'),
       ('TDC3', 'TPD4', 'T3', pg_temp.td() - 40, 92.0, 4, null, 'Dr. Mona Farouk'),
       ('TDC4', 'TPD4', 'T3', pg_temp.td() - 20, 89.0, 3, 'Weekend eating out', 'Dr. Mona Farouk');
+  end if;
+end $$;
+
+
+-- ---------- 13e. easy booking & clinic sheets (needs migration 0018) ----------
+do $$ begin
+  if to_regclass('public.clinic_forms') is not null then
+    -- every booking gets its visit kind; patients already in the clinic get their arrival time (one came late)
+    update appointments a set visit_kind = case
+        when a.type = 'Consultation' then 'new'
+        when a.type ilike 'follow%' and exists (select 1 from patients p where p.id = a.patient_id and p.stage = 'Post-op') then 'postop'
+        when a.type ilike 'follow%' then 'preop' else null end
+      where a.type in ('Consultation', 'Follow-up');
+    update appointments set arrived_at = ((date + time) - interval '10 minutes') at time zone 'Africa/Cairo' where status in ('Arrived', 'With doctor', 'Done') and type <> 'Surgery';
+    update appointments set arrived_at = ((date + time) + interval '35 minutes') at time zone 'Africa/Cairo'
+      where id = (select id from appointments where status = 'Arrived' and date = pg_temp.td() and type <> 'Surgery' order by time limit 1);
+    -- surgeries done long ago, so the follow-ups list has cases: 6-month labs coming up, 1-year labs overdue, follow-up year over
+    insert into appointments (id, date, time, doctor_id, spec, patient_id, name, phone, status, type, service_id, hospital_id, visit_kind) values
+      ('TSG1', pg_temp.td() - 176, '08:00', 'd1', 'bar', 'T10', 'Sherif Gamal', '01011110014', 'Done', 'Surgery', 'pr2', 'H1', null),
+      ('TSG2', pg_temp.td() - 380, '08:00', 'd1', 'bar', 'T17', 'Noha Ibrahim', '01011110025', 'Done', 'Surgery', 'pr3', 'H1', null),
+      ('TSG3', pg_temp.td() - 470, '08:00', 'd1', 'bar', 'T2',  'Karim Fathy',  '01011110006', 'Done', 'Surgery', 'pr2', 'H1', null),
+      ('TSG4', pg_temp.td() - 185, '08:00', 'd1', 'bar', 'T11', 'Mai Ezzat',    '01011110015', 'Done', 'Surgery', 'pr7', 'H1', null);
+    insert into clinic_forms (id, patient_id, kind, date, timepoint, data, by_name) values
+      ('TCF1', 'T2', 'labs', pg_temp.td() - 290, '6m', '{"v":{"hgb":"13.1","ferritin":"22","vitd":"24","b12":"310","albumin":"4.1"},"comment":"Vit D low: 50,000 IU weekly"}', 'Dr. Lab'),
+      ('TCF2', 'T2', 'labs', pg_temp.td() - 105, '1y', '{"v":{"hgb":"13.8","ferritin":"45","vitd":"34","b12":"420","albumin":"4.3","hba1c":"5.2"},"comment":"All good"}', 'Dr. Lab'),
+      ('TCF3', 'T6', 'labs', pg_temp.td() - 60, 'first', '{"v":{"hgb":"11.2","iron":"48","ferritin":"12","ca":"9.1","vitd":"18","hba1c":"6.4","tsh":"2.1","chol":"235","ldl":"150"},"comment":"Iron and Vit D replacement before surgery"}', 'Dr. Lab'),
+      ('TCF4', 'T4', 'questionnaire', pg_temp.td() - 20, null, '{"marital":"Married","children":"2","occupation":"Accountant","habits":["Smoking"],"smokeIndex":"15/day × 12 years","weight":"128","height":"175","obeseSince":"Adolescence","knowsOthers":"Yes","othersOk":"Yes","prevSurgery":"No","balloon":"Yes","balloonDate":"2023-03-01","balloonOut":"2023-09-01","balloonBefore":"120","balloonAfter":"104","attempts":"Yes","program":["Diet alone","Nutritionist program"],"maxLoss":"16","active":"No","sweets":"Yes","fastFood":"Yes","soda":"Yes","meals":"Frequent (grazing)","quantity":"Large","htn":"Yes","apnea":"Yes","gerd":"Yes","knee":"Yes","functional":"Climbs 1 floor without resting","diabetes":"No","thyroid":"No","allergy":"Yes","allergyWhat":"Penicillin","interest":["Sleeve gastrectomy"],"expectLoss":"45","goal":"85","media":"No","candidate":"Gastric bypass","interestLevel":"Very interested, wants to book","conclusion":"BMI 41.8, GERD and sleep apnoea. Bypass better than sleeve because of the reflux.","forDoctor":"Please discuss bypass vs sleeve: he came asking for sleeve."}', 'InBody Assistant'),
+      ('TCF5', 'T6', 'nutrition', pg_temp.td() - 5, null, '{"weight":"104","lost":"14","weeks":"6","git":["Constipation"],"intolerance":["Milk"],"water":"1 – 1.5 L","protein":"55","whey":"Sometimes","cNutrition":"Good","cVitamins":"Fair","cActivity":"Poor","deficiency":["None"],"badHabits":["Drinking with meals"],"planGiven":"Soft","attention":"Separate water from meals by 30 minutes","comment":"Walk 30 minutes a day"}', 'Dr. Amira Samy');
   end if;
 end $$;
 

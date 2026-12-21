@@ -13,6 +13,8 @@ import Appointments from './pages/Appointments';
 import Stations from './pages/Stations';
 import Diets from './pages/Diets';
 import BookingsLog from './pages/BookingsLog';
+import Book from './pages/Book';
+import Due from './pages/Due';
 import Reception from './pages/Reception';
 import Queue from './pages/Queue';
 import Sessions from './pages/Sessions';
@@ -38,7 +40,7 @@ function Guard({ page, el }: { page: string; el: ReactElement }) {
   const { can } = useApp();
   return can(page) ? el : <Empty icon="shield" title="No access" text="Your role can't open this page." />;
 }
-const HOME: Record<string, string> = { agent: '/leads', supervisor: '/leads', reception: '/reception', doctor: '/queue', drassist: '/stations', nurse: '/stations', nurseassist: '/stations', lab: '/stations', accountant: '/payments', marketing: '/reports', forms: '/form-submissions' };
+const HOME: Record<string, string> = { agent: '/leads', supervisor: '/leads', reception: '/reception', doctor: '/queue', drassist: '/stations', nurse: '/stations', nurseassist: '/stations', lab: '/stations', nutrition: '/stations', accountant: '/payments', marketing: '/reports', forms: '/form-submissions' };
 function Shell() {
   const { ready, session, me, role } = useApp();
   if (!ready) return <div className="login"><p className="muted">Loading…</p></div>;
@@ -60,6 +62,8 @@ function Shell() {
       <Route path="patients/:id" element={<Guard page="patients" el={<PatientFile />} />} />
       <Route path="followups" element={<Guard page="followups" el={<Followups />} />} />
       <Route path="appointments" element={<Guard page="calendar" el={<Appointments />} />} />
+      <Route path="book" element={<Guard page="book" el={<Book />} />} />
+      <Route path="due" element={<Guard page="due" el={<Due />} />} />
       <Route path="reception" element={<Guard page="reception" el={<Reception />} />} />
       <Route path="diets" element={<Guard page="diets" el={<Diets />} />} />
       <Route path="stations" element={<Guard page="stations" el={<Stations />} />} />

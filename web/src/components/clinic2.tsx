@@ -96,8 +96,10 @@ export function DrRequests({ pid, compact }: { pid: string; compact?: boolean })
 }
 
 /* ===================== comments feed ===================== */
-const groupOf = (r?: string | null) => !r ? 'other' : ['doctor'].includes(r) ? 'doctor' : r === 'lab' ? 'lab' : ['drassist', 'nurse', 'nurseassist'].includes(r) ? 'assist' : ['reception'].includes(r) ? 'reception' : ['admin', 'subadmin'].includes(r) ? 'admin' : 'other';
-const GROUPS: [string, string][] = [['', 'Everyone'], ['doctor', 'Doctors'], ['lab', 'Lab'], ['assist', 'Assistants & nurses'], ['reception', 'Reception'], ['admin', 'Admin']];
+const TO2: [string, string][] = [['reception', 'Reception'], ['drassist', 'Assistant'], ['nutrition', 'Nutrition'], ['lab', 'Lab'], ['doctor', 'Dr. Ahmed']];
+const toL = (r: string[]) => r.map(x => TO2.find(o => o[0] === x)?.[1] || x).join(', ');
+const groupOf = (r?: string | null) => !r ? 'other' : ['doctor'].includes(r) ? 'doctor' : r === 'lab' ? 'lab' : ['drassist', 'nurse', 'nurseassist', 'nutrition'].includes(r) ? 'assist' : ['reception'].includes(r) ? 'reception' : ['admin', 'subadmin'].includes(r) ? 'admin' : 'other';
+const GROUPS: [string, string][] = [['', 'Everyone'], ['doctor', 'Doctors'], ['lab', 'Lab'], ['assist', 'Assistants, nutrition & nurses'], ['reception', 'Reception'], ['admin', 'Admin']];
 const ago = (t: string) => { const m = Math.round((Date.now() - Date.parse(t)) / 6e4); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : fdateY(t); };
 
 function PostImg({ path }: { path: string }) {
@@ -109,7 +111,7 @@ function PostImg({ path }: { path: string }) {
 export function PostsFeed({ P, extra = [] }: { P: Patient; extra?: { t: string; by: string; role?: string; ctx: string; text: string }[] }) {
   const { me, role, toast, log } = useApp(); const inv = useInvalidate();
   const { data: posts = [] } = useRows<any>('patient_posts', { filters: [['patient_id', 'eq', P.id]], order: [['created_at', false]] });
-  const [txt, setTxt] = useState(''); const [img, setImg] = useState<File | null>(null); const [prev, setPrev] = useState(''); const [busy, setBusy] = useState(false); const [g, setG] = useState('');
+  const [txt, setTxt] = useState(''); const [img, setImg] = useState<File | null>(null); const [prev, setPrev] = useState(''); const [busy, setBusy] = useState(false); const [g, setG] = useState(''); const [to, setTo] = useState<string[]>([]);
   useEffect(() => { if (!img) { setPrev(''); return; } const u = URL.createObjectURL(img); setPrev(u); return () => URL.revokeObjectURL(u); }, [img]);
   const canPost = !!role && !['forms', 'agent', 'marketing'].includes(role);
   const post = async () => {
@@ -118,8 +120,8 @@ export function PostsFeed({ P, extra = [] }: { P: Patient; extra?: { t: string; 
     try {
       let path: string | null = null;
       if (img) { path = `${P.id}/posts/${Date.now()}-${img.name.replace(/[^\w.\-]/g, '_')}`; const { error } = await supabase.storage.from('patient-files').upload(path, img); if (error) throw error; }
-      await insert('patient_posts', { id: newId('PP'), patient_id: P.id, text: txt.trim() || null, image_path: path, by_name: me?.name, by_role: role, staff_id: me?.id, context: 'Comment' });
-      log('Comment on patient', P.name); setTxt(''); setImg(null); inv('patient_posts'); toast('Posted');
+      await insert('patient_posts', { id: newId('PP'), patient_id: P.id, text: txt.trim() || null, image_path: path, by_name: me?.name, by_role: role, staff_id: me?.id, context: to.length ? 'Note to ' + toL(to) : 'Comment', ...(to.length ? { to_roles: to } : {}) });
+      log('Comment on patient', P.name); setTxt(''); setImg(null); setTo([]); inv('patient_posts'); toast('Posted');
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
   const del = async (p: any) => { try { await remove('patient_posts', p.id); inv('patient_posts'); toast('Comment deleted'); } catch (e: any) { toast(e.message, 'err'); } };
@@ -132,11 +134,12 @@ export function PostsFeed({ P, extra = [] }: { P: Patient; extra?: { t: string; 
     {canPost && <div className="card fb-new"><Avatar name={me?.name || ''} size={38} /><div className="fb-new-b">
       <textarea rows={2} value={txt} onChange={e => setTxt(e.target.value)} placeholder={`Write a comment on ${P.name.split(' ')[0]}'s case…`} />
       {prev && <div className="fb-prev"><img src={prev} alt="" /><button type="button" aria-label="Remove picture" onClick={() => setImg(null)}>×</button></div>}
+      <div className="fb-to"><span>For</span><button type="button" className={!to.length ? 'on' : ''} onClick={() => setTo([])}>Everyone</button>{TO2.filter(([r]) => r !== role).map(([r, l]) => <button key={r} type="button" className={to.includes(r) ? 'on' : ''} onClick={() => setTo(to.includes(r) ? to.filter(x => x !== r) : [...to, r])}>{l}</button>)}</div>
       <div className="fb-new-a"><label className="btn sm ghost" style={{ cursor: 'pointer' }}><Icon n="file" s={14} />Photo<input type="file" accept="image/*" hidden onChange={e => setImg(e.target.files?.[0] || null)} /></label><span className="small muted">Posting as {me?.name} · {role ? ROLE_LABEL[role as Role] : ''}</span><button className="btn pri" disabled={busy || (!txt.trim() && !img)} onClick={post}>{busy ? 'Posting…' : 'Post'}</button></div>
     </div></div>}
     <div className="dcf">{GROUPS.map(([k, l]) => <button key={k} className={g === k ? 'on' : ''} onClick={() => setG(k)}>{l}<em>{items.filter(x => !k || groupOf(x.role) === k).length}</em></button>)}</div>
     {L.map(x => <article key={x.key} className={'card fb-post g-' + groupOf(x.role)}>
-      <header><Avatar name={x.by || '?'} size={40} /><div><b>{x.by || '—'}</b><span>{x.role ? ROLE_LABEL[x.role as Role] || x.role : ''}{x.ctx && x.ctx !== 'Comment' ? ' · ' + x.ctx : ''} · {ago(x.t)}</span></div>
+      <header><Avatar name={x.by || '?'} size={40} /><div><b>{x.by || '—'}</b><span>{x.role ? ROLE_LABEL[x.role as Role] || x.role : ''}{x.ctx && x.ctx !== 'Comment' ? ' · ' + x.ctx : ''} · {ago(x.t)}{x.raw?.to_roles?.length ? ((x.raw.seen_roles || []).length ? ` · read by ${toL(x.raw.seen_roles)}${(x.raw.seen_roles || []).length < x.raw.to_roles.length ? ' (not yet ' + toL(x.raw.to_roles.filter((r: string) => !(x.raw.seen_roles || []).includes(r))) + ')' : ''}` : ' · not read yet') : ''}</span></div>
         {x.raw && (x.raw.staff_id === me?.id || role === 'admin' || role === 'subadmin') && <button className="iconbtn sm" aria-label="Delete comment" title="Delete" onClick={() => del(x.raw)}><Icon n="x" s={14} /></button>}</header>
       {x.text && <p>{x.text}</p>}
       {x.img && <PostImg path={x.img} />}

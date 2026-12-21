@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { SHOW_SESSIONS } from '../lib/visits';
 import { useApp } from '../lib/app';
 import { supabase } from '../lib/supabase';
 import { insert, newId, update, useInvalidate, useRows } from '../lib/db';
@@ -14,11 +15,13 @@ import { SurgeryPanel } from '../components/surgery';
 import { BodyMap, PhotosView } from '../components/bodymap';
 import { PatientDiet } from '../components/diet';
 import { PkgTab } from '../components/pkgtab';
+import { PatientSheets } from '../components/sheets';
+import { DoctorSummary, TeamNote } from '../components/drview';
 import { DrRequestModal, DrRequests, EditPatientModal, PostsFeed, RxView, UsedUnused } from '../components/clinic2';
 import { PostopModal, PreopModal } from '../components/ClinicalForms';
 import type { Appointment, Installment, Invoice, LabTest, Patient, Payment, Pkg, Refund, Task } from '../lib/types';
 
-const TABS = [['overview', 'Overview'], ['appts', 'Bookings'], ['pkgs', 'Sessions & surgeries'], ['results', 'Results'], ['treatment', 'Treatment'], ['diet', 'Diet'], ['billing', 'Billing'], ['comments', 'Comments'], ['files', 'Files']] as const;
+const TABS = [['overview', 'Overview'], ['appts', 'Bookings'], ['pkgs', 'Surgeries'], ['sheets', 'Clinic sheets'], ['results', 'Results'], ['treatment', 'Treatment'], ['diet', 'Diet'], ['billing', 'Billing'], ['comments', 'Comments'], ['files', 'Files']] as const;
 type TabK = typeof TABS[number][0];
 const Svg = ({ html }: { html: string }) => <div dangerouslySetInnerHTML={{ __html: html }} />;
 
@@ -48,7 +51,7 @@ export default function PatientFile() {
           <button className="pab2 chat" onClick={() => setModal('wa')} title="WhatsApp"><Icon n="whatsapp" s={17} /><span>Chat</span></button>
           <a className="pab2 call" href={`tel:${P.phone}`} title={P.phone}><Icon n="phone" s={17} /><span>Call</span></a>
           {moneyOk && <button className="pab2 pay" onClick={() => setModal('pay')}><Icon n="money" s={17} /><span>Pay</span></button>}
-          {(app.cap('rx.write') || app.clinicalWrite) && <button className="pab2 req" onClick={() => setModal('req')} title="Request labs, a session, surgery or anything else"><Icon n="flag" s={17} /><span>Request</span></button>}
+          {(app.cap('rx.write') || app.clinicalWrite) && <button className="pab2 req" onClick={() => setModal('req')} title="Request labs, a session, surgery or anything else"><Icon n="flag" s={17} /><span>Ask / note</span></button>}
           {app.can('patients') && <button className="pab2 edit" onClick={() => setModal('edit')} title="Edit patient details"><Icon n="note" s={17} /><span>Edit</span></button>}
           {app.can('calendar') && <button className="pab2 book" onClick={() => setModal('book')} title={nv ? `Next: ${fdate(nv.date)} ${hm(nv.time)}` : 'No visit booked'}><Icon n="calendar" s={17} /><span>Book</span></button>}
         </div></div>
@@ -62,6 +65,7 @@ export default function PatientFile() {
     </div>
     <nav className="ptabs3">{TABS.filter(t => t[0] !== 'billing' || moneyOk).map(([k, n]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>)}</nav>
     <div>
+      {tab === 'overview' && app.clinical && <div className="card" style={{ marginBottom: 14 }}><div className="qs-qh"><h3>Summary from the team</h3><span className="small muted">questionnaire, labs, nutrition, requests and notes</span></div><DoctorSummary P={P} /></div>}
       {tab === 'overview' && <Overview P={P} appts={appts} inbody={inbody} tasks={tasks} st={st} go={setTab} />}
       {tab === 'appts' && <Appts P={P} appts={appts} tasks={tasks} onBook={(t?: string) => setModal(t ? 'book:' + t : 'book')} />}
       {tab === 'results' && <Results P={P} inbody={inbody} op={st.op?.date} />}
@@ -70,12 +74,13 @@ export default function PatientFile() {
       {tab === 'comments' && <Comments P={P} />}
       {tab === 'diet' && <PatientDiet P={P} />}
       {tab === 'pkgs' && <PkgTab P={P} />}
+      {tab === 'sheets' && <PatientSheets P={P} />}
       {tab === 'files' && <Files P={P} />}
     </div>
     {modal === 'wa' && <WaModal name={P.name} phone={P.phone} vars={{ doctor: nv ? doc(nv.doctor_id).name : doc(P.doctor_id).name, date: nv ? fdate(nv.date) : '', time: nv ? hm(nv.time) : '', clinic: 'Dr. Ahmed El Masry clinic' }} onClose={() => setModal(null)} />}
     {modal === 'pay' && <PayModal patientId={P.id} onClose={() => setModal(null)} />}
     {modal === 'edit' && <EditPatientModal P={P} onClose={() => setModal(null)} />}
-    {modal === 'req' && <DrRequestModal P={P} onClose={() => setModal(null)} />}
+    {modal === 'req' && <Modal wide title={'Ask for something or leave a note · ' + P.name} onClose={() => setModal(null)}><TeamNote P={P} onSent={() => setModal(null)} /></Modal>}
     {modal?.startsWith('book') && <BookModal o={{ patientId: P.id, docId: P.doctor_id || undefined, type: modal.split(':')[1] || undefined }} onClose={() => setModal(null)} />}
   </div>;
 }
@@ -115,6 +120,7 @@ function Overview({ P, appts, inbody, tasks, st, go }: any) {
 
 /* ---------------- appointments ---------------- */
 function Appts({ P, appts, tasks, onBook }: { P: Patient; appts: Appointment[]; tasks: Task[]; onBook: (type?: string) => void }) {
+  const goBook = useNavigate();
   const { doc, room, staffName, me, toast, role, ref } = useApp(); const inv = useInvalidate(); const [open, setOpen] = useState<string | null>(null);
   const [sp] = useSearchParams(); const hl = sp.get('pkg') || '';
   useEffect(() => { if (hl) setTimeout(() => document.getElementById('pk-' + hl)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400); }, [hl]);
@@ -142,7 +148,7 @@ function Appts({ P, appts, tasks, onBook }: { P: Patient; appts: Appointment[]; 
         {k !== 'all' && <i />}<span>{KL[k]}</span><em>{tot(k)}</em>{cnt(k) > 0 && <small>{cnt(k)} upcoming</small>}</button>)}</div>
       {docIds.length > 1 && <div className="perseg apf-d"><button className={!df ? 'on' : ''} onClick={() => setDf('')}>All doctors</button>{docIds.map(id => <button key={id} className={df === id ? 'on' : ''} onClick={() => setDf(id)}>{doc(id).name}</button>)}</div>}
     </div>
-    <div className="card aps"><div className="aps-h"><h2>Upcoming {kf !== 'all' ? KL[kf].toLowerCase() : ''}</h2><span className="tcount">{up.length}</span><div className="grow" />{app_can && <><button className="btn sm" onClick={() => setCreate('Session')}><Icon n="sessions" s={14} />Create sessions</button><button className="btn sm" onClick={() => setCreate('Surgery')}><Icon n="pin" s={14} />Create surgery</button></>}<button className="btn sm pri" onClick={() => onBook(bookType)}><Icon n="plus" />{kf === 'surgery' ? 'Book surgery' : kf === 'session' ? 'Book session' : kf === 'appt' ? 'Book appointment' : 'Book'}</button></div>{up.map(a => item(a, true))}{!up.length && <div className="empty small">No upcoming {what}{df ? ` with ${doc(df).name}` : ''}</div>}</div>
+    <div className="card aps"><div className="aps-h"><h2>Upcoming {kf !== 'all' ? KL[kf].toLowerCase() : ''}</h2><span className="tcount">{up.length}</span><div className="grow" />{app_can && <>{SHOW_SESSIONS && <button className="btn sm" onClick={() => setCreate('Session')}><Icon n="sessions" s={14} />Create sessions</button>}<button className="btn sm" onClick={() => setCreate('Surgery')}><Icon n="pin" s={14} />Create surgery</button></>}<button className="btn sm pri" onClick={() => kf === 'surgery' || kf === 'session' ? onBook(bookType) : goBook(`/book?patient=${P.id}`)}><Icon n="plus" />{kf === 'surgery' ? 'Book surgery' : kf === 'session' ? 'Book session' : 'Book a visit'}</button></div>{up.map(a => item(a, true))}{!up.length && <div className="empty small">No upcoming {what}{df ? ` with ${doc(df).name}` : ''}</div>}</div>
     {(kf === 'all' || kf === 'session' || kf === 'surgery') && pkgs.filter((x: any) => kf === 'all' || (kf === 'surgery') === (x.type === 'Surgery')).length > 0 && <div className="card aps"><div className="aps-h"><h2>Created sessions & surgeries</h2><span className="tcount">{pkgs.length}</span></div>
       <div className="pkx">{pkgs.filter((x: any) => kf === 'all' || (kf === 'surgery') === (x.type === 'Surgery')).map((x: any) => { const A = appts.filter(a => a.package_id === x.id); const dn = A.filter(a => a.status === 'Done').length, bkd = A.filter(a => ACTIVE.includes(a.status)).length; const sur = x.type === 'Surgery'; const left = x.session_count - dn - bkd - (x.refunded_sessions || 0);
         return <div key={x.id} id={'pk-' + x.id} className={'pkx-r' + (sur ? ' s' : '') + (hl === x.id ? ' hl' : '')}><span className={'apk ' + (sur ? 'k-s' : 'k-n')}>{sur ? 'Surgery' : 'Sessions'}</span><div className="pkx-n"><b>{ref.services.find(v => v.id === x.service_id)?.name || x.type}</b><span>{doc(x.doctor_id).name} · created {short(x.created)}{sur ? (x.checklist_path ? ' · checklist ✓' : ' · checklist missing') : ''}</span></div>

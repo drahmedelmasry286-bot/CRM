@@ -11,14 +11,16 @@ import { CheckInModal, RouteChips } from '../components/journey';
 import { chargeVisit } from '../lib/ledger';
 import { dur, minsBetween, stepsOf, stepTo, ST_INFO, whereIs, type Step } from '../lib/journey';
 import type { Appointment } from '../lib/types';
+import { NotesForMe } from '../components/drview';
+import { byTurn, isLate, kindOf, SHOW_SESSIONS, VISITS } from '../lib/visits';
 
 // one colour per status (row stripe + pill)
 const ST: Record<string, [string, string]> = {
   arrive: ['To arrive', 's-arrive'], late: ['Late', 's-late'], station: ['At a station', 's-station'], wait: ['Waiting for doctor', 's-wait'],
   in: ['With doctor', 's-in'], settle: ['To settle', 's-settle'], done: ['Finished', 's-done'], missed: ['No-show', 's-missed'],
 };
-const TYPES: [string, string][] = [['Consultation', 'Consultations'], ['Follow-up', 'Follow-ups'], ['session', 'Sessions'], ['surgery', 'Surgeries']];
-const typeKey = (a: Appointment) => { const k = qKind(a); return k !== 'appt' ? k : /follow/i.test(a.type) ? 'Follow-up' : 'Consultation'; };
+const TYPES: [string, string][] = [['new', 'New consultations'], ['preop', 'Pre-op'], ['postop', 'Post-op'], ['postop_labs', 'Follow-up + labs'], ['nutrition', 'Nutrition'], ['surgery', 'Surgeries'], ...(SHOW_SESSIONS ? [['session', 'Sessions'] as [string, string]] : [])];
+const typeKey = (a: Appointment) => a.type === 'Surgery' ? 'surgery' : qKind(a) === 'session' ? 'session' : kindOf(a) || 'other';
 
 export default function Reception() {
   const { me, doc, room, ref, money: moneyOk, toast, log } = useApp(); const inv = useInvalidate(); const nav = useNavigate();
@@ -56,7 +58,7 @@ export default function Reception() {
     && (!flag || (flag === 'first' ? firstVisit(a) : flag === 'owes' ? owes(a.patient_id) > 0 : flag === 'allergy' ? !!allergy(a.patient_id) : flag === 'req' ? (reqs as any[]).some(r => r.patient_id === a.patient_id) : true))
     && (!q || a.name.toLowerCase().includes(q.toLowerCase()) || (a.phone || '').includes(q.replace(/\s/g, ''))));
   const cnt = (k: string) => base.filter(a => k === 'active' ? ['station', 'wait', 'in'].includes(stg(a)) : stg(a) === k).length;
-  const L = base.filter(a => tab === 'all' || (tab === 'active' ? ['station', 'wait', 'in'].includes(stg(a)) : stg(a) === tab));
+  const L = byTurn(base.filter(a => tab === 'all' || (tab === 'active' ? ['station', 'wait', 'in'].includes(stg(a)) : stg(a) === tab)));
   const act = async (a: Appointment, status: string, text: string, extra: any = {}) => { try { await update('appointments', a.id, { status, ...extra }); await insert('appointment_events', { appointment_id: a.id, text, by_name: me?.name }); if (['Arrived', 'With doctor', 'Done'].includes(status) && await chargeVisit(a, ref)) inv('invoices', 'patient_accounts'); if (status === 'With doctor') await stepTo(a, 'doctor', 'In', me?.name); log(text, a.name); inv('appointments', 'appointment_events', 'visit_steps'); toast(`${a.name}: ${text}`); } catch (e: any) { toast(e.message, 'err'); } };
   const busyRooms = new Set(live.filter(a => a.status === 'With doctor').map(a => a.room_id));
   const byM: Record<string, number> = {}; (pays as any[]).forEach(p => { byM[p.method || 'Other'] = (byM[p.method || 'Other'] || 0) + +p.amount; });
@@ -65,7 +67,8 @@ export default function Reception() {
   const filtered = !!(dc || ty || br || at || flag || q || tab !== 'all');
 
   return <div>
-    <div className="pagebar"><DayPick value={day} onChange={setDay} /><div style={{ flex: 1, minWidth: 220 }}><Search value={q} onChange={setQ} placeholder="Find a patient by name or mobile" /></div><div className="row" style={{ gap: 8 }}><button className="btn" onClick={() => setM({ k: 'walk' })}><Icon n="plus" />Walk-in</button><button className="btn" onClick={() => setM({ k: 'new' })}><Icon n="file" />New patient</button><button className="btn pri" onClick={() => setM({ k: 'book' })}><Icon n="calendar" />Book</button></div></div>
+    <NotesForMe />
+    <div className="pagebar"><DayPick value={day} onChange={setDay} /><div style={{ flex: 1, minWidth: 220 }}><Search value={q} onChange={setQ} placeholder="Find a patient by name or mobile" /></div><div className="row" style={{ gap: 8 }}><button className="btn" onClick={() => setM({ k: 'walk' })}><Icon n="plus" />Walk-in</button><button className="btn" onClick={() => setM({ k: 'new' })}><Icon n="file" />New patient</button><button className="btn pri" onClick={() => nav('/book')}><Icon n="calendar" />Book</button></div></div>
 
     {/* what the day holds, by type */}
     <div className="rcsum">{TYPES.map(([k, l]) => { const xs = live.filter(a => typeKey(a) === k); const dn = xs.filter(a => ['Done', 'No-show'].includes(a.status)).length; const inside = xs.filter(a => ['Arrived', 'With doctor'].includes(a.status)).length;
@@ -76,7 +79,7 @@ export default function Reception() {
       const inn = xs.find(a => a.status === 'With doctor'); const w = xs.filter(a => a.status === 'Arrived').length;
       return <button key={d.id} className={'rcdoc' + (dc === d.id ? ' on' : '')} onClick={() => setDc(dc === d.id ? '' : d.id)}>
         <div className="rcdoc-h"><Avatar name={d.name} size={30} /><div><b>{d.name}</b><span>{inn ? `With ${inn.name.split(' ')[0]}` : w ? `${w} waiting` : 'Free'}</span></div></div>
-        <div className="rcdoc-n">{c('Consultation') > 0 && <i>{c('Consultation')} consult.</i>}{c('Follow-up') > 0 && <i>{c('Follow-up')} follow-up</i>}{c('session') > 0 && <i>{c('session')} sessions</i>}{c('surgery') > 0 && <i>{c('surgery')} surgery</i>}</div>
+        <div className="rcdoc-n">{TYPES.filter(([k]) => c(k) > 0).map(([k, l]) => <i key={k}>{c(k)} {l.toLowerCase()}</i>)}</div>
         <div className="rcdoc-p"><span style={{ width: `${xs.length ? xs.filter(a => a.status === 'Done').length / xs.length * 100 : 0}%` }} /></div></button>; })}</div>}
 
     <div className="rclay">
@@ -88,7 +91,7 @@ export default function Reception() {
             <select value={dc} onChange={e => setDc(e.target.value)} aria-label="Doctor"><option value="">All doctors</option>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
             <select value={ty} onChange={e => setTy(e.target.value)} aria-label="Type"><option value="">All types</option>{TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
             {ref.branches.length > 1 && <select value={br} onChange={e => setBr(e.target.value)} aria-label="Branch"><option value="">All branches</option>{ref.branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
-            <select value={at} onChange={e => setAt(e.target.value)} aria-label="Where"><option value="">Anywhere</option><option value="lab">At Labs</option><option value="inbody">At InBody</option><option value="nurse">With nurse</option><option value="doctor">Doctor (waiting or inside)</option></select>
+            <select value={at} onChange={e => setAt(e.target.value)} aria-label="Where"><option value="">Anywhere</option><option value="lab">At Labs</option><option value="inbody">At InBody</option><option value="assistant">With the assistant</option><option value="nutrition">At nutrition</option><option value="nurse">With nurse</option><option value="doctor">Doctor (waiting or inside)</option></select>
             <select value={flag} onChange={e => setFlag(e.target.value)} aria-label="Flag"><option value="">All patients</option><option value="first">First visit</option>{moneyOk && <option value="owes">Owes money</option>}<option value="allergy">Has allergy</option><option value="req">Has doctor request</option></select>
             {filtered && <button className="btn sm ghost" onClick={clear}>Clear filters</button>}
           </div>
@@ -102,9 +105,9 @@ export default function Reception() {
           if ((reqs as any[]).some(r => r.patient_id === a.patient_id)) tags.push(['warn', 'Doctor request']);
           if (s === 'in' && room(a.room_id)) tags.push(['info', room(a.room_id)!.name]);
           return <tr key={a.id} className={'rcrow ' + sl[1]}>
-            <td className="rct-t"><b>{hm(a.time)}</b></td>
+            <td className="rct-t"><b>{hm(a.time)}</b>{a.arrived_at && <div className="small muted">came {new Date(a.arrived_at).toTimeString().slice(0, 5)}{isLate(a) && <span className="late-t">late</span>}</div>}</td>
             <td><div className="rct-p"><Avatar name={a.name} size={28} /><div><a className="rc2-n" href={a.patient_id ? `/patients/${a.patient_id}` : '#'} onClick={e => { e.preventDefault(); a.patient_id ? nav(`/patients/${a.patient_id}`) : setM({ k: 'appt', id: a.id }); }}>{a.name}</a><span className="small muted">{a.phone}</span></div></div></td>
-            <td className="rct-v"><b>{a.type}</b><span>{doc(a.doctor_id).name}</span></td>
+            <td className="rct-v">{kindOf(a) ? <span className={'vk tone-' + VISITS[kindOf(a)!].tone}>{VISITS[kindOf(a)!].short}</span> : <b>{a.type}</b>}<span>{a.type === 'Surgery' ? doc(a.doctor_id).name : ref.branches.find(b => b.id === a.branch_id)?.name || doc(a.doctor_id).name}</span></td>
             <td><span className={'stpill ' + sl[1]}>{s === 'station' && w.text ? w.text : sl[0]}</span></td>
             <td>{st.length > 0 && <RouteChips steps={st} />}{inClinic && <div className="rct-tin">{inClinic}</div>}{!st.length && !inClinic && <span className="muted small">—</span>}</td>
             <td>{tags.length > 0 ? <div className="rc2-tags">{tags.map(([c, t]) => <span key={t} className={'rc2-tag ' + c}>{t}</span>)}</div> : <span className="muted small">—</span>}</td>
@@ -120,7 +123,7 @@ export default function Reception() {
       </div>
       <aside className="rcside">
         {tom.length > 0 && <div className="card"><b>{tom.length} patient{tom.length === 1 ? '' : 's'} tomorrow not confirmed</b><p className="small muted" style={{ margin: '4px 0 10px' }}>Send one WhatsApp reminder to all of them.</p><button className="btn pri" style={{ width: '100%', justifyContent: 'center' }} onClick={sendReminders}><Icon n="whatsapp" />Send reminders</button></div>}
-        <div className="card"><div className="card-h"><h2>Stations now</h2></div>{(['lab', 'inbody', 'nurse'] as const).map(k => { const xs = live.filter(a => whereIs(S(a)).step?.station === k); return <div key={k} className="kvr"><span><b style={{ color: 'var(--ink)' }}>{ST_INFO[k].label}</b>{xs.length > 0 && <div className="small">{xs.map(a => a.name.split(' ')[0] + (whereIs(S(a)).step?.status === 'In' ? ' (in)' : '')).join(', ')}</div>}</span><span className={'pill ' + (xs.length ? 'p-violet' : 'p-good')}>{xs.length ? xs.length : 'Free'}</span></div>; })}</div>
+        <div className="card"><div className="card-h"><h2>Stations now</h2></div>{(['lab', 'inbody', 'assistant', 'nutrition'] as const).map(k => { const xs = live.filter(a => whereIs(S(a)).step?.station === k); return <div key={k} className="kvr"><span><b style={{ color: 'var(--ink)' }}>{ST_INFO[k].label}</b>{xs.length > 0 && <div className="small">{xs.map(a => a.name.split(' ')[0] + (whereIs(S(a)).step?.status === 'In' ? ' (in)' : '')).join(', ')}</div>}</span><span className={'pill ' + (xs.length ? 'p-violet' : 'p-good')}>{xs.length ? xs.length : 'Free'}</span></div>; })}</div>
         <div className="card"><div className="card-h"><h2>Rooms</h2><span className="small muted">{busyRooms.size} in use</span></div>{ref.rooms.map(r => { const a = live.find(x => x.status === 'With doctor' && x.room_id === r.id); return <div key={r.id} className="kvr"><span><b style={{ color: 'var(--ink)' }}>{r.name}</b>{a && <div className="small">{a.name}</div>}</span><span className={'pill ' + (a ? 'p-info' : 'p-good')}>{a ? 'In use' : 'Free'}</span></div>; })}</div>
         {moneyOk && <div className="card"><div className="card-h"><h2>Today's cash</h2><a className="lnk" href="/accounting?tab=closing" onClick={e => { e.preventDefault(); nav('/accounting?tab=closing'); }}>Close day →</a></div>{Object.entries(byM).map(([k, v]) => <div key={k} className="kvr"><span>{k}</span><b>{money(v)}</b></div>)}{!pays.length && <div className="empty small">No payments yet</div>}<div className="kvr tot"><span>Total</span><b>{money(sum(pays as any[], p => p.amount))}</b></div></div>}
       </aside>
