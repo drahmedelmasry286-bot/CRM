@@ -2060,3 +2060,4 @@ table:not(.ptable) tbody tr.jy-e td{background:#eef2f9!important}
 .pmore button:hover,.pmore a:hover{background:var(--surface-2)}
 .pabs2 .btn{height:38px}
 .bk-groups{display:grid;gap:12px}.bk-grp h4{margin:0 0 6px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.dsum-b.clk{cursor:pointer;transition:border-color .15s}.dsum-b.clk:hover{border-color:#9fb0dd;background:#fbfcff}

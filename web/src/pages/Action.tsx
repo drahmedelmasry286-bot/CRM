@@ -74,13 +74,6 @@ export default function Action() {
   const grp: [string, ActItem['pri']][] = [['Urgent', 'urgent'], ['High priority', 'high'], ['To do', 'normal']];
   const wp = wa ? waPerson(wa) : null;
   return <div>
-    <div className="kgrid k5">
-      <KpiCard l="Open actions" v={open.length} s={scope === 'mine' ? 'assigned to you' : 'whole team'} ic="action" />
-      <KpiCard l="Urgent" v={urgent} s="do these first" ic="flag" onClick={() => set({ pri: 'urgent' })} />
-      <KpiCard l="Late / overdue" v={overdue} s="past their time" ic="clock" onClick={() => set({ sort: 'old' })} />
-      <KpiCard l="Done today" v={doneToday.length} s={snoozed.length + ' snoozed'} ic="check" />
-      <div className="card kp progc"><div className="kph"><span>Today's progress</span></div><div className="ring" style={{ ['--p' as any]: prog }}><b>{prog}%</b></div><div className="small muted">{doneToday.length} done · {open.length} left</div></div>
-    </div>
     <div className="card actbar">
       {teamOk && <div className="seg"><button className={scope === 'mine' ? 'on' : ''} onClick={() => set({ scope: 'mine' })}>My actions</button><button className={scope === 'team' ? 'on' : ''} onClick={() => set({ scope: 'team' })}>Whole team</button></div>}
       <div className="chipsel"><button className={A.cat === 'All' ? 'on' : ''} onClick={() => set({ cat: 'All' })}>All <b>{open.length}</b></button>{AC_CATS.filter(c => counts[c[0]] || A.cat === c[0]).map(([c, i]) => <button key={c} className={A.cat === c ? 'on' : ''} onClick={() => set({ cat: c })}><Icon n={i} s={14} />{c} <b>{counts[c] || 0}</b></button>)}</div>
