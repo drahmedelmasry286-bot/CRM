@@ -9,14 +9,14 @@ import { AddServiceModal, ApptModal, BookModal, NewPatientModal, PayModal } from
 import { DayPick } from '../components/DayPick';
 import { CheckInModal, JourneyModal, RouteChips } from '../components/journey';
 import { chargeVisit } from '../lib/ledger';
-import { dur, minsBetween, stepsOf, stepTo, ST_INFO, whereIs, type Step } from '../lib/journey';
+import { dur, minsBetween, nextStation, sendTo, stepsOf, stepTo, ST_INFO, whereIs, type Station, type Step } from '../lib/journey';
 import type { Appointment } from '../lib/types';
 import { NotesForMe } from '../components/drview';
 import { byTurn, isLate, kindOf, SHOW_SESSIONS, VISITS } from '../lib/visits';
 
 // one colour per status (row stripe + pill)
 const ST: Record<string, [string, string]> = {
-  arrive: ['To arrive', 's-arrive'], late: ['Late', 's-late'], station: ['At a station', 's-station'], wait: ['Waiting for doctor', 's-wait'],
+  arrive: ['To arrive', 's-arrive'], recep: ['At reception · send next', 's-recep'], late: ['Late', 's-late'], station: ['At a station', 's-station'], wait: ['Waiting for doctor', 's-wait'],
   in: ['With doctor', 's-in'], settle: ['To settle', 's-settle'], done: ['Finished', 's-done'], missed: ['No-show', 's-missed'],
 };
 const TYPES: [string, string][] = [['new', 'New consultations'], ['preop', 'Pre-op'], ['postop', 'Post-op'], ['postop_labs', 'Follow-up + labs'], ['nutrition', 'Nutrition'], ['surgery', 'Surgeries'], ...(SHOW_SESSIONS ? [['session', 'Sessions'] as [string, string]] : [])];
@@ -47,7 +47,7 @@ export default function Reception() {
   const S = (a: Appointment) => stepsOf(steps, a.id);
   const stg = (a: Appointment) => {
     if (['Booked', 'Confirmed'].includes(a.status)) return isToday && toMin(a.time) < nowMin() ? 'late' : day < today() ? 'missed' : 'arrive';
-    if (a.status === 'Arrived') { const w = whereIs(S(a)); return w.step && w.step.station !== 'doctor' ? 'station' : 'wait'; }
+    if (a.status === 'Arrived') { const w = whereIs(S(a)); return !w.step ? 'recep' : w.step.station !== 'doctor' ? 'station' : 'wait'; }
     if (a.status === 'With doctor') return 'in';
     if (a.status === 'Done') return moneyOk && owes(a.patient_id) > 0 ? 'settle' : 'done';
     return 'missed';
@@ -57,9 +57,10 @@ export default function Reception() {
     && (!at || (at === 'doctor' ? ['wait', 'in'].includes(stg(a)) : whereIs(S(a)).step?.station === at))
     && (!flag || (flag === 'first' ? firstVisit(a) : flag === 'owes' ? owes(a.patient_id) > 0 : flag === 'allergy' ? !!allergy(a.patient_id) : flag === 'req' ? (reqs as any[]).some(r => r.patient_id === a.patient_id) : true))
     && (!q || a.name.toLowerCase().includes(q.toLowerCase()) || (a.phone || '').includes(q.replace(/\s/g, ''))));
-  const cnt = (k: string) => base.filter(a => k === 'active' ? ['station', 'wait', 'in'].includes(stg(a)) : stg(a) === k).length;
-  const L = byTurn(base.filter(a => tab === 'all' || (tab === 'active' ? ['station', 'wait', 'in'].includes(stg(a)) : stg(a) === tab)));
+  const cnt = (k: string) => base.filter(a => k === 'active' ? ['recep', 'station', 'wait', 'in'].includes(stg(a)) : stg(a) === k).length;
+  const L = byTurn(base.filter(a => tab === 'all' || (tab === 'active' ? ['recep', 'station', 'wait', 'in'].includes(stg(a)) : stg(a) === tab)));
   const act = async (a: Appointment, status: string, text: string, extra: any = {}) => { try { await update('appointments', a.id, { status, ...extra }); await insert('appointment_events', { appointment_id: a.id, text, by_name: me?.name }); if (['Arrived', 'With doctor', 'Done'].includes(status) && await chargeVisit(a, ref)) inv('invoices', 'patient_accounts'); if (status === 'With doctor') await stepTo(a, 'doctor', 'In', me?.name); log(text, a.name); inv('appointments', 'appointment_events', 'visit_steps'); toast(`${a.name}: ${text}`); } catch (e: any) { toast(e.message, 'err'); } };
+  const send = async (a: Appointment, x: Station) => { try { await sendTo(a, x, me?.name); await insert('appointment_events', { appointment_id: a.id, text: 'Sent to ' + ST_INFO[x].label, by_name: me?.name }); log('Sent to ' + ST_INFO[x].label, a.name); inv('visit_steps', 'appointment_events'); toast(`${a.name} sent to ${ST_INFO[x].label}`); } catch (e: any) { toast(e.message, 'err'); } };
   const busyRooms = new Set(live.filter(a => a.status === 'With doctor').map(a => a.room_id));
   const byM: Record<string, number> = {}; (pays as any[]).forEach(p => { byM[p.method || 'Other'] = (byM[p.method || 'Other'] || 0) + +p.amount; });
   const docsToday = ref.doctors.filter(d => live.some(a => a.doctor_id === d.id));
@@ -88,7 +89,7 @@ export default function Reception() {
         <div className="card flush"><div className="tablewrap"><table className="rctbl"><thead><tr><th>Time</th><th>Patient</th><th>Visit</th><th>Status</th><th>Where now</th><th /></tr></thead><tbody>
           {L.map(a => { const s = stg(a), sl = ST[s], tags: [string, string][] = []; const st = S(a); const w = whereIs(st);
           const tin = evT(a.id, /Checked in/); const tout = evT(a.id, /Visit finished|Completed visit|Marked done/);
-          const inClinic = tin && ['station', 'wait', 'in'].includes(s) ? `In clinic ${dur(minsBetween(tin))}` : tin && ['done', 'settle'].includes(s) ? `Spent ${dur(minsBetween(tin, tout || null))}` : '';
+          const inClinic = tin && ['recep', 'station', 'wait', 'in'].includes(s) ? `In clinic ${dur(minsBetween(tin))}` : tin && ['done', 'settle'].includes(s) ? `Spent ${dur(minsBetween(tin, tout || null))}` : '';
           if (['arrive', 'late', 'station', 'wait'].includes(s) && firstVisit(a)) tags.push(['violet', 'First visit']);
           if (['arrive', 'late', 'station', 'wait', 'in'].includes(s) && allergy(a.patient_id)) tags.push(['bad', 'Allergy']);
           if ((reqs as any[]).some(r => r.patient_id === a.patient_id)) tags.push(['warn', 'Doctor request']);
@@ -97,12 +98,12 @@ export default function Reception() {
             <td className="rct-t"><b>{hm(a.time)}</b>{a.arrived_at && <div className="small muted">came {new Date(a.arrived_at).toTimeString().slice(0, 5)}{isLate(a) && <span className="late-t">late</span>}</div>}</td>
             <td><div className="rct-p"><Avatar name={a.name} size={28} /><div><a className="rc2-n" href={a.patient_id ? `/patients/${a.patient_id}` : '#'} onClick={e => { e.preventDefault(); a.patient_id ? nav(`/patients/${a.patient_id}`) : setM({ k: 'appt', id: a.id }); }}>{a.name}</a><span className="small muted">{a.phone}</span>{tags.length > 0 && <div className="rc2-tags">{tags.map(([c, t]) => <span key={t} className={'rc2-tag ' + c}>{t}</span>)}</div>}</div></div></td>
             <td className="rct-v">{kindOf(a) ? <span className={'vk tone-' + VISITS[kindOf(a)!].tone}>{VISITS[kindOf(a)!].short}</span> : <b>{a.type}</b>}<span>{a.type === 'Surgery' ? doc(a.doctor_id).name : ref.branches.find(b => b.id === a.branch_id)?.name || doc(a.doctor_id).name}</span></td>
-            <td><span className={'stpill ' + sl[1]}>{s === 'station' && w.text ? w.text : sl[0]}</span></td>
+            <td><span className={'stpill ' + sl[1]}>{s === 'station' && w.text ? w.text : s === 'recep' && nextStation(a, st) ? `Back at reception · next ${ST_INFO[nextStation(a, st)!].label}` : s === 'recep' ? 'At reception' : sl[0]}</span></td>
             <td>{st.length > 0 && <button type="button" className="jy-open" title="See each station's times and notes" onClick={() => setM({ k: 'jy', a })}><RouteChips steps={st} /><span>Times & notes ›</span></button>}{inClinic && <div className="rct-tin">{inClinic}</div>}{!st.length && !inClinic && <span className="muted small">—</span>}</td>
             <td><div className="rct-a">
               {['arrive', 'late'].includes(s) && isToday && <button className="btn sm pri" onClick={() => setM({ k: 'checkin', a })}><Icon n="check" s={13} />Check in</button>}
-              {['station', 'wait'].includes(s) && <select className="rc2-send" value="" aria-label="Send in to a room" onChange={e => e.target.value && act(a, 'With doctor', 'Sent in to doctor', { room_id: e.target.value })}><option value="">Send in…</option>{ref.rooms.filter(r => r.type !== 'Surgery' && !busyRooms.has(r.id) && (!a.branch_id || !r.branch_id || r.branch_id === a.branch_id) && (!(r.doctors || []).length || (r.doctors || []).includes(a.doctor_id || ''))).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}
-              {['station', 'wait', 'settle'].includes(s) && moneyOk && owes(a.patient_id) > 0 && <button className={'btn sm ' + (s === 'settle' ? 'pri' : '')} onClick={() => setM({ k: 'pay', pid: a.patient_id })} title={`Collect ${nf(owes(a.patient_id))} EGP`}><Icon n="money" s={13} />Collect {nf(owes(a.patient_id))}</button>}
+              {['recep', 'station', 'wait'].includes(s) && (() => { const nx = nextStation(a, st); const open = w.step?.station; return <select className={'rc2-send' + (s === 'recep' ? ' go' : '')} value="" aria-label="Send to" onChange={e => e.target.value && send(a, e.target.value as Station)}><option value="">{s === 'recep' && nx ? `Send to ${ST_INFO[nx].label}…` : 'Send to…'}</option>{(['lab', 'inbody', 'assistant', 'nutrition', 'doctor'] as Station[]).filter(x => x !== open).map(x => <option key={x} value={x}>{ST_INFO[x].label}{x === nx ? '  (next)' : ''}</option>)}</select>; })()}
+              {['recep', 'station', 'wait', 'settle'].includes(s) && moneyOk && owes(a.patient_id) > 0 && <button className={'btn sm ' + (s === 'settle' ? 'pri' : '')} onClick={() => setM({ k: 'pay', pid: a.patient_id })} title={`Collect ${nf(owes(a.patient_id))} EGP`}><Icon n="money" s={13} />Collect {nf(owes(a.patient_id))}</button>}
               <button className="iconbtn sm" aria-label="More" onClick={() => setM({ k: 'appt', id: a.id })}><Icon n="more" s={15} /></button>
             </div></td></tr>; })}
           {!L.length && <tr><td colSpan={6}><div className="empty">{filtered ? 'No patient matches these filters' : 'No bookings on this day'}</div></td></tr>}

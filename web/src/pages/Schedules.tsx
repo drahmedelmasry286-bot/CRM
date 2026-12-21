@@ -31,7 +31,7 @@ export default function Schedules() {
   const daysOn = (k: Kind) => ORDER.filter(i => draft[k].days[String(i)]).length;
   async function save() {
     if (!d || !draft) return;
-    for (const k of ['appt', 'session', 'surgery'] as Kind[]) for (let i = 0; i < 7; i++) { const h = draft[k].days[String(i)]; if (h && h[1] <= h[0]) return toast(`${KINDS.find(x => x[0] === k)![1]} · ${DAYS[i]}: end time must be after start`, 'err'); }
+    for (const k of ['appt', 'session', 'surgery'] as Kind[]) for (let i = 0; i < 7; i++) { const h = draft[k].days[String(i)]; if (h && h[1] <= h[0]) return toast(`${(KINDS.find(x => x[0] === k) || [k, k])[1]} · ${DAYS[i]}: end time must be after start`, 'err'); }
     setBusy(true);
     try {
       const schedule: Schedule = draft;

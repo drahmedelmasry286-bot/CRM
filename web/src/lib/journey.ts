@@ -62,3 +62,16 @@ export async function stepTo(a: Appointment, station: Station, status: Step['sta
 
 export const minsBetween = (a?: string | null, b?: string | null) => a ? Math.max(0, Math.round(((b ? Date.parse(b) : Date.now()) - Date.parse(a)) / 6e4)) : 0;
 export const dur = (m: number) => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + ' min' : ''}`.trim();
+
+/** One room at a time: reception sends the patient to the next station. Any station still waiting is dropped. */
+export async function sendTo(a: Appointment, station: Station, by?: string | null) {
+  const rows = await fetchRows<Step>('visit_steps', { filters: [['appointment_id', 'eq', a.id]] });
+  for (const r of rows.filter(r => r.status === 'Waiting' && r.station !== station)) await supabase.from('visit_steps').update({ status: 'Skipped', done_at: new Date().toISOString() }).eq('id', r.id);
+  if (rows.some(r => r.station === station && r.status === 'Waiting')) return;
+  await insert('visit_steps', { id: newId('VS'), appointment_id: a.id, patient_id: a.patient_id, date: a.date, station, seq: Math.max(0, ...rows.map(r => r.seq)) + 1, status: 'Waiting', by_name: by || null });
+}
+/** The station the patient should go to next, from the visit's usual route and what is already done. */
+export function nextStation(a: Appointment, steps: Step[], labsOutside = false): Station | null {
+  const done = new Set(steps.filter(s => s.status === 'Done' || (s.status === 'Skipped' && s.started_at)).map(s => s.station));
+  return defaultRoute(a).filter(s => !(s === 'lab' && labsOutside)).find(s => !done.has(s)) || null;
+}

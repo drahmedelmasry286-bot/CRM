@@ -3,7 +3,8 @@ import { addDays, fromMin, nowMin, toMin, today } from './format';
 
 export type Kind = 'appt' | 'session' | 'surgery';
 export const qKind = (a: Appointment): Kind => a.type === 'Surgery' ? 'surgery' : (a.package_id || ['Session', 'InBody'].includes(a.type)) ? 'session' : 'appt';
-export const KINDS: [Kind, string, string][] = [['appt', 'Appointments', 'Consultation'], ['session', 'Sessions', 'Session'], ['surgery', 'Surgeries', 'Surgery']];
+// sessions are not used: visits are consultations, follow-ups or surgeries
+export const KINDS: [Kind, string, string][] = [['appt', 'Consultations & follow-ups', 'Consultation'], ['surgery', 'Surgeries', 'Surgery']];
 export const ACTIVE = ['Booked', 'Confirmed', 'Arrived', 'With doctor'];
 export const kindOfType = (t?: string | null): Kind => t === 'Surgery' ? 'surgery' : (t === 'Session' || t === 'InBody') ? 'session' : 'appt';
 export const DEF_SLOT: Record<Kind, number> = { appt: 30, session: 30, surgery: 120 };

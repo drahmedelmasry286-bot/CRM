@@ -1,9 +1,9 @@
 // Check-in with the patient's route, and the small route chips shown on reception.
 import { useState } from 'react';
 import { useApp } from '../lib/app';
-import { insert, update, useInvalidate, useRows } from '../lib/db';
+import { insert, newId, update, useInvalidate, useRows } from '../lib/db';
 import { chargeVisit } from '../lib/ledger';
-import { defaultRoute, dur, minsBetween, ORDER, startRoute, ST_INFO, type Station, type Step } from '../lib/journey';
+import { defaultRoute, dur, minsBetween, sendTo, ST_INFO, type Station, type Step } from '../lib/journey';
 import type { Appointment } from '../lib/types';
 import { Icon, Modal } from './ui';
 import { checklistMissing } from './surgery';
@@ -11,39 +11,31 @@ import { kindOf, VISITS } from '../lib/visits';
 
 export function CheckInModal({ a, onClose }: { a: Appointment; onClose: () => void }) {
   const { me, ref, toast, log } = useApp(); const inv = useInvalidate();
-  const k = kindOf(a);
-  const [route, setRoute] = useState<Station[]>(defaultRoute(a)); const [busy, setBusy] = useState(false);
-  const [labs, setLabs] = useState<'in' | 'out' | 'no'>(defaultRoute(a).includes('lab') ? 'in' : 'no');
-  const setOn = (s: Station, on: boolean) => setRoute(r => on ? (r.includes(s) ? r : [...r, s]) : r.filter(x => x !== s));
-  const setL = (v: 'in' | 'out' | 'no') => { setLabs(v); setOn('lab', v === 'in'); };
-  const R = ORDER.filter(s => route.includes(s));
+  const k = kindOf(a); const route = defaultRoute(a);
+  const [outside, setOutside] = useState(false); const [busy, setBusy] = useState(false);
+  const first = route.find(s => !(s === 'lab' && outside)) || null;
+  const [to, setTo] = useState<Station | '' | null>(null); const dest = to === null ? first : to || null;
   const go = async () => {
-    if (!R.length && k !== 'coach') return toast('Choose at least one station', 'err');
     if (await checklistMissing(a)) return toast('Upload the pre-surgery checklist first', 'err');
     setBusy(true);
     try {
       const now = new Date().toISOString(); const late = Date.parse(now) > Date.parse(`${a.date}T${a.time.slice(0, 5)}:00`) + 10 * 6e4;
       await update('appointments', a.id, { status: 'Arrived', arrived_at: now });
-      await insert('appointment_events', { appointment_id: a.id, text: 'Checked in' + (R.length ? ' · ' + R.map(s => ST_INFO[s].label).join(' → ') : '') + (labs === 'out' ? ' · labs done outside' : '') + (late ? ' · came late' : ''), by_name: me?.name });
-      if (R.length) await startRoute(a, R, me?.name);
+      if (outside) await insert('visit_steps', { id: newId('VS'), appointment_id: a.id, patient_id: a.patient_id, date: a.date, station: 'lab', seq: 1, status: 'Skipped', note: 'Labs done outside: the patient brought the results', by_name: me?.name, started_at: now, done_at: now });
+      await insert('appointment_events', { appointment_id: a.id, text: 'Checked in' + (dest ? ' · sent to ' + ST_INFO[dest].label : ' · in the waiting area') + (outside ? ' · labs done outside' : '') + (late ? ' · came late' : ''), by_name: me?.name });
+      if (dest) await sendTo(a, dest, me?.name);
       if (await chargeVisit(a, ref)) inv('invoices', 'patient_accounts');
       log('Checked in', a.name); inv('appointments', 'appointment_events', 'visit_steps');
-      toast(R.length ? `${a.name} checked in · first stop: ${ST_INFO[R[0]].label}${late ? ' · late, goes in after the ones waiting' : ''}` : `${a.name} checked in`); onClose();
+      toast(`${a.name} checked in${dest ? ' · sent to ' + ST_INFO[dest].label : ''}${late ? ' · came late' : ''}`); onClose();
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
-  return <Modal title={'Check in · ' + a.name} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={go}><Icon n="check" />Check in</button></>}>
-    {k && <div className={'ci-kind tone-' + VISITS[k].tone}><b>{VISITS[k].label}</b><span>{VISITS[k].hint}</span></div>}
-    <h4 className="ci-h">Where does the patient go today?</h4>
-    <table className="ci-route"><tbody>
-      {(['lab', 'inbody', 'assistant', 'nutrition', 'doctor'] as Station[]).map(s => { const on = route.includes(s); const n = R.indexOf(s) + 1;
-        return <tr key={s} className={on ? 'on' : 'off'}>
-          <td className="ci-n">{on ? n : '–'}</td>
-          <td><b>{ST_INFO[s].label}</b><div className="small muted">{ST_INFO[s].who}</div></td>
-          <td style={{ textAlign: 'right' }}>{s === 'lab'
-            ? <div className="yn">{([['in', 'In the clinic'], ['out', 'Done outside'], ['no', 'Skip']] as const).map(([v, l]) => <button key={v} type="button" className={labs === v ? 'on' : ''} onClick={() => setL(v)}>{l}</button>)}</div>
-            : <div className="yn"><button type="button" className={on ? 'on' : ''} onClick={() => setOn(s, true)}>Goes</button><button type="button" className={!on ? 'on' : ''} onClick={() => setOn(s, false)}>Skip</button></div>}</td></tr>; })}
-    </tbody></table>
-    <div className="jr-line">{R.length ? R.map((s, i) => <span key={s}>{i > 0 && <i>→</i>}{ST_INFO[s].label}</span>) : <span className="muted">No stations: the patient is only checked in</span>}{labs === 'out' && <span className="muted small" style={{ marginInlineStart: 10 }}>· labs done outside</span>}</div>
+  return <Modal title={'Check in · ' + a.name} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={go}><Icon n="check" />{dest ? `Check in & send to ${ST_INFO[dest].label}` : 'Check in'}</button></>}>
+    {k && <div className={'ci-kind tone-' + VISITS[k].tone}><b>{VISITS[k].label}</b><span>Usual order: {route.map(s => ST_INFO[s].label).join(' → ') || 'no stations'}</span></div>}
+    {route.includes('lab') && <label className="check" style={{ margin: '4px 0 12px' }}><input type="checkbox" checked={outside} onChange={e => { setOutside(e.target.checked); setTo(null); }} /> The patient did the labs outside and brought the results</label>}
+    <h4 className="ci-h">Send the patient to</h4>
+    <div className="ci-to">{(['lab', 'inbody', 'assistant', 'nutrition', 'doctor'] as Station[]).filter(s => !(s === 'lab' && outside)).map(s => <button key={s} type="button" className={dest === s ? 'on' : ''} onClick={() => setTo(s)}>{s === first && <em>Next</em>}<b>{ST_INFO[s].label}</b><span>{ST_INFO[s].who}</span></button>)}
+      <button type="button" className={dest === null ? 'on' : ''} onClick={() => setTo('')}><b>Waiting area</b><span>Send later</span></button></div>
+    <p className="small muted" style={{ marginBottom: 0 }}>When the station is done, the patient comes back to your list and you send them to the next room.</p>
   </Modal>;
 }
 

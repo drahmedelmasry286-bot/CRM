@@ -12,7 +12,7 @@ import { AddServiceModal } from '../components/modals';
 import { RxModal } from './PatientFile';
 import { DayPick } from '../components/DayPick';
 import { DrRequestModal, DrRequests } from '../components/clinic2';
-import { SHOW_SESSIONS } from '../lib/visits';
+import { byTurn, visitLabel } from '../lib/visits';
 import { DoctorSummary, NotesForMe, TeamNote } from '../components/drview';
 import { AssignDietModal, DietSheetModal, canEditDiet } from '../components/diet';
 import { RouteChips } from '../components/journey';
@@ -38,8 +38,9 @@ export default function Queue() {
   const { data: firsts = [] } = useRows<any>('appointments', { select: 'patient_id,date', filters: [['status', 'eq', 'Done'], ['date', 'lt', T]] });
   const evAt = (a: Appointment, re: RegExp) => evs.filter((e: any) => e.appointment_id === a.id && re.test(e.text)).map((e: any) => e.t).sort().pop();
   const all0 = appts.filter(a => !['Rescheduled', 'Cancelled'].includes(a.status));
-  const all = all0.filter(a => qKind(a) === k);
-  const now = all.filter(a => a.status === 'With doctor'), wait = all.filter(a => a.status === 'Arrived'), later = all.filter(a => ['Booked', 'Confirmed'].includes(a.status)), done = all.filter(a => ['Done', 'No-show'].includes(a.status));
+  const all = byTurn(all0.filter(a => qKind(a) === 'appt'));
+  const drWait = (a: Appointment) => whereIs(stepsOf(vsteps, a.id)).step?.station === 'doctor' || (a.status === 'Arrived' && !stepsOf(vsteps, a.id).length && !a.arrived_at);
+  const now = all.filter(a => a.status === 'With doctor'), wait = all.filter(a => a.status === 'Arrived' && drWait(a)), away = all.filter(a => a.status === 'Arrived' && !drWait(a)), later = all.filter(a => ['Booked', 'Confirmed'].includes(a.status)), done = all.filter(a => ['Done', 'No-show'].includes(a.status));
   const durs = all.filter(a => a.status === 'Done').map(a => { const s = evAt(a, /Sent in/), f = evAt(a, /Visit finished|Completed visit/); return s && f ? (Date.parse(f) - Date.parse(s)) / 6e4 : null; }).filter((x): x is number => x != null && x > 0);
   const avgD = durs.length ? Math.round(durs.reduce((s, x) => s + x, 0) / durs.length) : 15; const dl = delays[0]?.minutes || 0;
   const finish = fromMin(Math.min(23 * 60 + 59, Math.max(later.length ? toMin(later[later.length - 1].time) + avgD : 0, nowMin() + (wait.length + now.length + later.length) * avgD) + dl));
@@ -56,15 +57,10 @@ export default function Queue() {
   const grp = (t: string, list: Appointment[], kind: string, emp: string) => <div className="qg"><div className="qg-h">{t}<span>{list.length}</span></div>{list.map(a => item(a, kind))}{!list.length && <div className="qg-e">{emp}</div>}</div>;
   return <div>
     <NotesForMe />
-    <div className="qtop card">
-      <div className="row" style={{ gap: 12, flex: 1, minWidth: 0 }}><Avatar name={D.name} size={40} /><div><b style={{ fontSize: 16 }}>{D.name}</b><div className="small muted">{fdate(T)} · {h ? `${fromMin(Math.round(h[0] * 60))}–${fromMin(Math.round(h[1] * 60))}` : 'Day off'}{dl > 0 && <> · <span className="tbad">{dl} min late</span></>}</div></div>
-        {!own && <select style={{ width: 'auto' }} value={dId} onChange={e => { setDId(e.target.value); setSel(null); }} aria-label="Doctor">{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}<DayPick value={T} onChange={x => { setT(x); setSel(null); }} /></div>
-      <div className="qstat"><div><b>{done.filter(a => a.status === 'Done').length}<small>/{all.length}</small></b><span>seen</span></div><div><b className={wait.length ? 'tw' : ''}>{wait.length}</b><span>waiting</span></div><div><b>{later.length}</b><span>to come</span></div><div><b>{avgD}<small>m</small></b><span>avg visit</span></div><div><b>{finish}</b><span>finish</span></div></div>
-      <div className="row" style={{ gap: 8 }}><button className="btn" onClick={() => setModal('delay')}><Icon n="clock" />Running late</button><button className="btn pri" disabled={!wait.length} onClick={callNext}><Icon n="arrow" />Call next{wait.length ? ' · ' + wait[0].name.split(' ')[0] : ''}</button></div>
-    </div>
-    <div className="qkind">{([['appt', 'Appointments', 'calendar'], ['session', 'Sessions', 'sessions'], ['surgery', 'Surgeries', 'surgeries']] as [Kind, string, string][]).filter(x => SHOW_SESSIONS || x[0] !== 'session').map(([kk, n, icn]) => <button key={kk} className={k === kk ? 'on' : ''} onClick={() => setK(kk)}><Icon n={icn} s={16} /><b>{n}</b><span>{all0.filter(a => qKind(a) === kk && !['Done', 'No-show'].includes(a.status)).length} left · {all0.filter(a => qKind(a) === kk).length} today</span></button>)}</div>
+    <div className="pagebar"><div className="row" style={{ gap: 10 }}><b style={{ fontSize: 15 }}>{D.name}</b>{dl > 0 && <span className="tbad small">{dl} min late</span>}{!own && <select style={{ width: 'auto' }} value={dId} onChange={e => { setDId(e.target.value); setSel(null); }} aria-label="Doctor">{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}</div>
+      <div className="grow" /><DayPick value={T} onChange={x => { setT(x); setSel(null); }} /><button className="btn ghost" onClick={() => setModal('delay')}><Icon n="clock" />Running late</button><button className="btn pri" disabled={!wait.length} onClick={callNext}><Icon n="arrow" />{wait.length ? 'Call in ' + wait[0].name.split(' ')[0] : 'No one ready'}</button></div>
     <div className="qlay">
-      <aside className="card qside">{grp('With you', now, 'now', 'Room is free')}{grp('Waiting', wait, 'wait', 'No one waiting')}{grp('Later today', later, 'later', 'No more appointments')}{grp('Finished', done, 'done', 'None yet')}</aside>
+      <aside className="card qside">{grp('With you', now, 'now', 'Room is free')}{grp('Ready for you', wait, 'wait', 'No one ready yet')}{away.length > 0 && grp('In the clinic, at another room', away, 'wait', '')}{grp('Not arrived yet', later, 'later', 'No more patients')}{grp('Finished', done, 'done', 'None yet')}</aside>
       <section style={{ minWidth: 0 }}>{cur ? <Snapshot a={cur} steps={stepsOf(vsteps, cur.id)} evAt={evAt} isFirst={isFirst(cur)} onCallIn={() => setStatus(cur, 'With doctor', 'Sent in to the doctor')} onFinish={() => setModal('finish')} canEdit={clinicalWrite} canRx={cap('rx.write')} money={money} nav={nav} /> : <div className="card empty"><Icon n="reception" s={30} /><h2 style={{ marginTop: 8 }}>No patients today</h2></div>}
         {!now.length && wait.length > 0 && (!cur || cur.status !== 'Arrived') && <div className="banner" style={{ marginTop: 12 }}><Icon n="arrow" s={18} /><div>Your room is free and <b>{wait.length}</b> patient{wait.length > 1 ? 's are' : ' is'} waiting. <a href="#" onClick={e => { e.preventDefault(); callNext(); }}>Call {wait[0].name} in</a></div></div>}</section>
     </div>
@@ -75,7 +71,7 @@ export default function Queue() {
 }
 
 function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx, money, nav }: { a: Appointment; steps: Step[]; evAt: (a: Appointment, re: RegExp) => string | undefined; isFirst: boolean; onCallIn: () => void; onFinish: () => void; canEdit: boolean; canRx: boolean; money: boolean; nav: (p: string) => void }) {
-  const { ref, room, clinical, role } = useApp(); const [rx, setRx] = useState(false); const [rq, setRq] = useState(false); const [dt, setDt] = useState(''); const T = today();
+  const { ref, room, clinical, role } = useApp(); const [rx, setRx] = useState(false); const [rq, setRq] = useState(false); const [hist, setHist] = useState(false); const [dt, setDt] = useState(''); const T = today();
   const { data: diets = [] } = useRows<any>('patient_diets', { filters: [['patient_id', 'eq', a.patient_id || '_'], ['status', 'eq', 'Active']] }, !!a.patient_id); const diet = diets[0];
 
   const pid = a.patient_id || '';
@@ -92,7 +88,7 @@ function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx,
   const st = a.status;
   const timer = st === 'With doctor' ? <span className="tmr"><Icon n="clock" s={12} /> {tmr(minsSince(evAt(a, /Sent in/)))} in the room</span> : st === 'Arrived' ? <span className={'tmr ' + (minsSince(evAt(a, /Checked in/)) > 20 ? 'bad' : '')}><Icon n="clock" s={12} /> waiting {tmr(minsSince(evAt(a, /Checked in/)))}</span> : null;
   const head = <div className="qs-head"><Avatar name={a.name} size={58} /><div style={{ flex: 1, minWidth: 0 }}><div className="row" style={{ gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}><PLink id={a.patient_id} name={a.name} /></h2><ApptPill s={st} />{timer}{isFirst && <span className="pill p-violet">First visit</span>}</div>
-    <div className="muted small" style={{ marginTop: 4 }}>{p ? `${p.gender || ''}${p.dob ? ' · ' + age(p.dob) + ' years' : ''} · File ${p.file_no}` : 'No file yet · opens at check-in'} · {a.type} at {hm(a.time)}{room(a.room_id) ? ' · ' + room(a.room_id)!.name : ''}</div></div></div>;
+    <div className="muted small" style={{ marginTop: 4 }}>{p ? `${p.gender || ''}${p.dob ? ' · ' + age(p.dob) + ' years' : ''} · File ${p.file_no}` : 'No file yet · opens at check-in'} · {visitLabel(a)} · booked {hm(a.time)}</div></div></div>;
   const acts = <div className="qs-acts">{st === 'Arrived' && <button className="btn pri" onClick={onCallIn}><Icon n="arrow" />Call in now</button>}
     {st === 'With doctor' && canEdit && <button className="btn pri" onClick={onFinish}><Icon n="check" />Finish visit</button>}
     {p && canRx && <button className="btn" onClick={() => setRx(true)}><Icon n="file" />Prescription</button>}{p && canEdit && <button className="btn" onClick={() => setRq(true)}><Icon n="flag" />Ask / note to team</button>}{p && canEditDiet(role) && <button className="btn" onClick={() => setDt(diet ? 'menu' : 'new')}><Icon n="pill" />Diet plan</button>}{p && <button className="btn" onClick={() => nav(`/patients/${p.id}`)}><Icon n="patients" />Full file</button>}</div>;
@@ -112,17 +108,17 @@ function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx,
   const pss = pkgs.filter((x: any) => x.status !== 'Cancelled');
   const nv = pa.filter((x: any) => (x.date + x.time) > (a.date + a.time) && ['Booked', 'Confirmed'].includes(x.status)).sort((x: any, y: any) => (x.date + x.time).localeCompare(y.date + y.time))[0];
   const pre0 = [...pre].sort((x: any, y: any) => y.date.localeCompare(x.date))[0];
-  const flags: [string, string][] = []; if (al) flags.push(['bad', 'Allergy: ' + al]); if (bad.length) flags.push(['bad', bad.length + ' abnormal lab' + (bad.length > 1 ? 's' : '')]);
+  const flags: [string, string][] = []; if (al) flags.push(['bad', 'Allergy: ' + al]); { const ch = (it.chronicYN === 'Yes' && it.chronic) || (m.chronic && !/^none$/i.test(m.chronic) ? m.chronic : ''); if (ch) flags.push(['warn', 'Chronic: ' + ch]); } if (bad.length) flags.push(['bad', bad.length + ' abnormal lab' + (bad.length > 1 ? 's' : '')]);
   if (pss.some((x: any) => x.type === 'Surgery' && pkStat(x).booked) && !pre0) flags.push(['bad', 'Pre-op assessment missing']); if (pre0 && !pre0.signed_by) flags.push(['warn', 'Pre-op not signed']);
   const stage = op ? 'Day ' + daysBetween(op.date, T) : pss.some((x: any) => x.type === 'Surgery') ? 'Surgery booked' : 'Consultation';
-  return <div className="card qs">{head}{steps.length > 0 && <div style={{ margin: '0 0 10px' }}><RouteChips steps={steps} /></div>}{flags.length > 0 && <div className="qs-flags">{flags.map(([c, t]) => <span key={t} className={'pill p-' + c}><Icon n="flag" s={12} /> {t}</span>)}</div>}{acts}
+  return <div className="card qs">{head}{flags.length > 0 && <div className="qs-flags">{flags.map(([c, t]) => <span key={t} className={'pill p-' + c}><Icon n="flag" s={12} /> {t}</span>)}</div>}{acts}
     <div className="qs-nums"><div><span>Weight</span><b>{last ? (+last.weight).toFixed(1) : '—'}<small> kg</small></b><em>{last && first && +first.weight > +last.weight ? `−${(+first.weight - +last.weight).toFixed(1)} kg ${op ? 'since surgery' : 'since first visit'}` : ' '}</em></div>
       <div><span>BMI</span><b>{last ? bmi(+last.weight, m.height) ?? '—' : '—'}</b><em>{m.height ? m.height + ' cm' : 'height missing'}</em></div>
-      <div><span>Excess weight lost</span><b>{ewl != null ? ewl + '%' : '—'}</b><em>{op ? 'target 50% at 6 m' : 'no surgery yet'}</em></div>
+      {op && <div><span>Excess weight lost</span><b>{ewl != null ? ewl + '%' : '—'}</b><em>target 50% at 6 m</em></div>}
       <div><span>Stage</span><b className="sm">{stage}</b><em>{op ? op.name : ' '}</em></div></div>
-    {clinical && <div className="qs-team"><div className="qs-qh"><h3>From the team</h3><span className="small muted">what the assistant, labs and nutrition wrote</span><button className="lnk" onClick={() => nav(`/patients/${p.id}`)}>Full patient file →</button></div><DoctorSummary P={p} apptId={a.id} steps={steps} /></div>}
-    {canEdit && <div className="qs-team"><div className="qs-qh"><h3>Ask for something or leave a note</h3><span className="small muted">reception, the assistant, nutrition or the lab see it right away</span></div><TeamNote P={p} apptId={a.id} /></div>}
-    {clinical ? <div className="qs-grid">
+    {clinical && <div className="qs-team"><h3 style={{ margin: '0 0 8px' }}>From the team today</h3><DoctorSummary P={p} apptId={a.id} steps={steps} /></div>}
+    {clinical && <button className="lnk" style={{ margin: '4px 0 8px' }} onClick={() => setHist(!hist)}>{hist ? 'Hide' : 'Show'} history: medications, weight chart, treatment, next appointment</button>}
+    {clinical ? hist && <div className="qs-grid">
       <div className="qs-box"><h3>Medical background</h3><dl className="kv"><dt>Chronic</dt><dd>{(it.chronicYN === 'Yes' && it.chronic) || m.chronic || 'None'}</dd><dt>Previous surgery</dt><dd>{m.pastSurgeries || 'None'}</dd><dt>Allergies</dt><dd className={al ? 'tbad' : ''}>{al || 'None'}</dd><dt>Blood type</dt><dd>{m.blood || '—'}</dd></dl>
         <h3 style={{ marginTop: 14 }}>Current medications</h3>{lines.length ? <ul className="qs-list">{lines.map((l: any, i: number) => <li key={i}><b>{l.name}</b> · {l.freq}</li>)}</ul> : <div className="small muted">None</div>}
         <button className="lnk" style={{ marginTop: 8 }} onClick={() => nav(`/patients/${p.id}?tab=overview`)}>Full medical history →</button></div>
@@ -135,7 +131,6 @@ function Snapshot({ a, steps, evAt, isFirst, onCallIn, onFinish, canEdit, canRx,
         <h3 style={{ marginTop: 14 }}>Diet</h3>{diet ? <div className="qs-pk"><b>{diet.name}</b><span>since {fdate(diet.start_date)}{diet.plan?.calories ? ` · ${diet.plan.calories} kcal` : ''} · <button className="lnk" onClick={() => setDt('sheet')}>view</button></span></div> : <div className="small muted">No diet plan</div>}
         <h3 style={{ marginTop: 14 }}>Next appointment</h3>{nv ? <div className="small"><b>{fdate(nv.date)} · {hm(nv.time)}</b> · {nv.type}</div> : <div className="small muted">Not booked · reception books it at checkout</div>}</div>
     </div> : <div className="small muted" style={{ padding: 16 }}>Medical details are hidden for your role.</div>}
-    <div style={{ marginTop: 12 }}><DrRequests pid={p.id} compact /></div>
     {rx && <RxModal P={p} onClose={() => setRx(false)} />}{rq && <Modal wide title={'Ask for something or leave a note · ' + p.name} onClose={() => setRq(false)}><TeamNote P={p} apptId={a.id} onSent={() => setRq(false)} /></Modal>}
     {dt === 'new' && <AssignDietModal P={p} onClose={() => setDt('')} />}{dt === 'edit' && diet && <AssignDietModal P={p} edit={diet} onClose={() => setDt('')} />}{dt === 'sheet' && diet && <DietSheetModal P={p} d={diet} onClose={() => setDt('')} />}
     {dt === 'menu' && diet && <Modal title={'Diet plan · ' + p.name} onClose={() => setDt('')}><p style={{ marginTop: 0 }}>{p.name.split(' ')[0]} is on <b>{diet.name}</b> since {fdate(diet.start_date)}.</p><div className="bk-choose">
@@ -174,7 +169,7 @@ function FinishVisit({ a, onClose }: { a: Appointment; onClose: () => void }) {
   if (next === 'rx' && p) return <RxModal P={p} onClose={onClose} />;
   return <Modal title={'Finish visit · ' + a.name} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" onClick={save}>Finish visit</button></>}>
     <Field label="Doctor's note"><textarea rows={3} value={note} onChange={e => setNote(e.target.value)} placeholder="Findings, plan, instructions" /></Field>
-    <Field label="Next step"><div className="stack" style={{ gap: 4 }}>{[['done', 'Visit done, nothing else'], ['session', 'Add a session or surgery'], ['rx', 'Write a prescription'], ['plan', 'Start a follow-up plan']].map(([k, l]) => <label key={k} className="check"><input type="radio" name="fv" checked={step === k} onChange={() => setStep(k)} disabled={!a.patient_id && k !== 'done'} /> {l}</label>)}</div></Field>
+    <Field label="Next step"><div className="stack" style={{ gap: 4 }}>{[['done', 'Visit done, nothing else'], ['session', 'Book a surgery'], ['rx', 'Write a prescription'], ['plan', 'Start a follow-up plan']].map(([k, l]) => <label key={k} className="check"><input type="radio" name="fv" checked={step === k} onChange={() => setStep(k)} disabled={!a.patient_id && k !== 'done'} /> {l}</label>)}</div></Field>
     {step === 'plan' && <Field label="Follow-up plan"><select value={plan} onChange={e => setPlan(e.target.value)}><option value="post">Post-op: 1 week, 1, 3, 6, 12 months</option><option value="diet">Nutrition: every 2 weeks × 6</option><option value="month">Monthly check-in × 6</option></select></Field>}
   </Modal>;
 }

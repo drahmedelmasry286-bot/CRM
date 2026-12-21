@@ -402,6 +402,12 @@ do $$ begin
   end if;
 end $$;
 
+-- ---------- 13f. no sessions: the clinic books only consultations, follow-ups and surgeries ----------
+update appointments a set type = 'Follow-up', package_id = null, room_id = null,
+  visit_kind = case when exists (select 1 from patients p where p.id = a.patient_id and p.stage = 'Post-op') then 'postop' else 'preop' end
+  where a.type in ('Session', 'InBody');
+delete from packages where type is distinct from 'Surgery';
+
 -- ---------- 13. expenses ----------
 insert into expenses (id, date, type, amount, description, by_name) values
 ('TE1', pg_temp.td(),     'Supplies',  1200, 'Gloves and gauze', 'Reception'),

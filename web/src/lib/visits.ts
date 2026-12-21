@@ -16,10 +16,10 @@ export const VISITS: Record<VisitKind, { label: string; short: string; type: str
   preop: { label: 'Pre-op follow-up', short: 'Pre-op follow-up', type: 'Follow-up', day: 'clinic', route: ['inbody', 'assistant', 'doctor'], tone: 'blue', icon: 'calendar', hint: 'Before surgery: InBody, assistant, then Dr. Ahmed' },
   postop: { label: 'Post-op follow-up', short: 'Post-op follow-up', type: 'Follow-up', day: 'clinic', route: ['inbody', 'assistant', 'nutrition'], tone: 'teal', icon: 'activity', hint: 'After surgery: InBody, assistant, nutrition (Dr. Ahmed only if needed)' },
   postop_labs: { label: 'Post-op follow-up + labs', short: 'Follow-up + labs', type: 'Follow-up', day: 'clinic', route: ['lab', 'inbody', 'assistant', 'nutrition'], tone: 'amber', icon: 'drop', hint: '6-month and 1-year check: labs first, then InBody, assistant, nutrition' },
-  nutrition: { label: 'Nutrition only', short: 'Nutrition only', type: 'Nutrition', day: 'nutrition', route: ['inbody', 'nutrition'], tone: 'green', icon: 'pill', hint: 'After the follow-up year: InBody and nutrition' },
+  nutrition: { label: 'Follow-up · nutrition only', short: 'Nutrition follow-up', type: 'Follow-up', day: 'nutrition', route: ['inbody', 'nutrition'], tone: 'green', icon: 'pill', hint: 'After the follow-up year: InBody and nutrition' },
   coach: { label: 'Coach session', short: 'Coach', type: 'Coach', day: 'coach', route: [], tone: 'gray', icon: 'users', hint: 'With Captain Ahmed Atef' },
 };
-export const VISIT_KEYS = Object.keys(VISITS) as VisitKind[];
+export const VISIT_KEYS: VisitKind[] = ['new', 'preop', 'postop', 'postop_labs', 'nutrition'];
 export const DAY_KIND_LABEL: Record<DayKind, string> = { clinic: 'Dr. Ahmed clinic (assistants & nutrition)', nutrition: 'Nutrition only', coach: 'Coach', surgery: 'Surgeries' };
 
 /** The visit kind of a booking, also for older bookings made before visit kinds existed. */
@@ -27,6 +27,7 @@ export function kindOf(a: Appointment & { visit_kind?: string | null }): VisitKi
   if (a.visit_kind && a.visit_kind in VISITS) return a.visit_kind as VisitKind;
   if (a.type === 'Consultation') return 'new';
   if (a.type === 'Nutrition') return 'nutrition';
+  if (a.type === 'Session' || a.type === 'InBody') return 'postop';
   if (a.type === 'Coach') return 'coach';
   if (/follow/i.test(a.type)) return 'postop';
   return null;

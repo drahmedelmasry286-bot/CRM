@@ -61,7 +61,7 @@ export default function Book() {
     try {
       const v = VISITS[kind];
       const doc = ref.doctors.find(x => /ahmed/i.test(x.name) && x.active) || ref.doctors.find(x => x.active);
-      const svc = ref.services.find(s => s.active && (kind === 'new' ? /^consult/i.test(s.name) : kind === 'nutrition' || kind === 'coach' ? /^nutrition session/i.test(s.name) : /^follow-up visit/i.test(s.name)));
+      const svc = ref.services.find(s => s.active && (kind === 'new' ? /^consult/i.test(s.name) : /^follow-up visit/i.test(s.name)));
       const taken = future.filter(a => a.date === date && hourOf(a.time) === hour && (a.branch_id === branch || !a.branch_id) && sameGroup(a, kDay)).length;
       const time = `${String(hour).padStart(2, '0')}:${String(Math.min(59, Math.floor(taken * 60 / d.per_hour))).padStart(2, '0')}`;
       const A = await insert<Appointment>('appointments', { id: newId('A'), date, time, doctor_id: doc?.id || null, spec: svc?.spec || null, patient_id: P.id, lead_id: P.lead_id || null, name: P.name, phone: P.phone, status: 'Booked', type: v.type, room_id: null, package_id: null, branch_id: branch, service_id: svc?.id || null, visit_kind: kind });
@@ -98,9 +98,9 @@ export default function Book() {
 
       {/* 2. visit */}
       {P && st && <section className="bk-s"><h2 className="bk-h"><span>2</span>What visit?</h2>
-        <div className="bk-kinds">{VISIT_KEYS.map(k => { const v = VISITS[k]; return <button key={k} className={'bk-k tone-' + v.tone + (kind === k ? ' on' : '')} onClick={() => { setKind(k); setDate(''); setHour(null); }}>
-          {st.suggest === k && <em>Suggested</em>}<b>{v.short}</b><span>{v.route.length ? v.route.map(s => ST_INFO[s].label).join(' → ') : 'Coach only'}</span></button>; })}
-          <button className="bk-k tone-red" onClick={() => setSurg(true)}><b>Surgery</b><span>Opens the surgery booking</span></button></div>
+        <div className="bk-groups">{([['Consultation', ['new']], ['Follow-up', ['preop', 'postop', 'postop_labs', 'nutrition']]] as [string, VisitKind[]][]).map(([g, ks]) => <div key={g} className="bk-grp"><h4>{g}</h4><div className="bk-kinds">{ks.map(k => { const v = VISITS[k]; return <button key={k} className={'bk-k tone-' + v.tone + (kind === k ? ' on' : '')} onClick={() => { setKind(k); setDate(''); setHour(null); }}>
+          {st.suggest === k && <em>Suggested</em>}<b>{v.short}</b><span>{v.route.map(s => ST_INFO[s].label).join(' → ')}</span></button>; })}</div></div>)}
+          <div className="bk-grp"><h4>Surgery</h4><div className="bk-kinds"><button className="bk-k tone-red" onClick={() => setSurg(true)}><b>Book a surgery</b><span>Doctor, hospital and date</span></button></div></div></div>
         {kind && <p className="bk-why"><Icon n="info" s={14} />{st.suggest === kind ? st.why + '. ' : ''}{VISITS[kind].hint}.</p>}
       </section>}
 

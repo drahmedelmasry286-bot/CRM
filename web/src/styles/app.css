@@ -2049,3 +2049,14 @@ tr.stq-e td{color:var(--muted);font-size:12.5px;text-align:center}
 .jy-open>span{font-size:11.5px;font-weight:600;color:var(--info)}.jy-open:hover>span{text-decoration:underline}
 .jy{width:100%}.jy td{vertical-align:top}.jy-note{white-space:pre-line;font-size:13px;max-width:320px}
 table:not(.ptable) tbody tr.jy-e td{background:#eef2f9!important}
+.s-recep{--sc:#0f8f8f;--sb:#e6f7f6}
+.rc2-send.go{border-color:#0f8f8f!important;background:#e6f7f6!important;color:#0b6e6e!important;width:auto!important;min-width:150px}
+.ci-to{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ci-to button{position:relative;text-align:start;border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:2px}
+.ci-to button span{font-size:12px;color:var(--muted)}.ci-to button.on{border-color:var(--brand);background:#eef2ff;box-shadow:0 0 0 3px rgba(18,48,92,.12)}
+.ci-to em{position:absolute;top:-9px;inset-inline-end:10px;background:var(--accent);color:#fff;font-style:normal;font-size:11px;font-weight:700;padding:1px 8px;border-radius:999px}
+.pmore{position:absolute;top:40px;inset-inline-end:0;z-index:50;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);min-width:220px;padding:6px;display:grid}
+.pmore button,.pmore a{display:flex;align-items:center;gap:8px;padding:9px 12px;border:0;background:transparent;border-radius:8px;text-align:start;cursor:pointer;color:var(--ink);text-decoration:none;font-size:13.5px}
+.pmore button:hover,.pmore a:hover{background:var(--surface-2)}
+.pabs2 .btn{height:38px}
+.bk-groups{display:grid;gap:12px}.bk-grp h4{margin:0 0 6px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}

@@ -39,7 +39,7 @@ export default function BookingsLog() {
       <label className="bl-d">To<input type="date" value={to} onChange={e => e.target.value && setTo(e.target.value)} /></label>
       <div className="perseg"><button onClick={() => { setFrom(today()); setTo(today()); }}>Today</button><button onClick={() => quick(6)}>7 days</button><button onClick={() => quick(29)}>30 days</button>{basis === 'visit' && <button onClick={() => { setFrom(today()); setTo(addDays(today(), 30)); }}>Next 30 days</button>}</div>
       <div style={{ flex: 1, minWidth: 200 }}><Search value={q} onChange={setQ} placeholder="Patient name or mobile" /></div>
-      <select value={kind} onChange={e => setKind(e.target.value)} aria-label="Kind"><option value="">All kinds</option><option value="appt">Appointments</option><option value="session">Sessions</option><option value="surgery">Surgeries</option></select>
+      <select value={kind} onChange={e => setKind(e.target.value)} aria-label="Kind"><option value="">All kinds</option><option value="appt">Appointments</option><option hidden value="session">Sessions</option><option value="surgery">Surgeries</option></select>
       <select value={dc} onChange={e => setDc(e.target.value)} aria-label="Doctor"><option value="">All doctors</option>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
       <select value={st} onChange={e => setSt(e.target.value)} aria-label="Status"><option value="">All statuses</option>{['Booked', 'Confirmed', 'Arrived', 'With doctor', 'Done', 'No-show', 'Cancelled', 'Rescheduled'].map(s => <option key={s}>{s}</option>)}</select>
       <button className="btn" onClick={exportX} disabled={!L.length}><Icon n="file" />Excel</button>

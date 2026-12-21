@@ -1,3 +1,4 @@
+import type React from 'react';
 // The clinic's paper sheets on screen: intake, bariatric questionnaire, nutrition follow-up, lab follow-up, weight sheet.
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/app';
@@ -171,18 +172,19 @@ export function WeightSheet({ P, canEdit }: { P: Patient; canEdit: boolean }) {
 
 // ---------- the "Clinic sheets" tab in the patient file ----------
 const SUB: [string, string][] = [['intake', 'Intake form'], ['questionnaire', 'Questionnaire'], ['weight', 'Weight sheet'], ['labs', 'Lab follow-up'], ['nutrition', 'Nutrition follow-up']];
-export function PatientSheets({ P }: { P: Patient }) {
+export function PatientSheets({ P, extra = [], start }: { P: Patient; extra?: [string, string, React.ReactNode][]; start?: string }) {
   const { clinicalWrite, role } = useApp();
   const canEdit = clinicalWrite || role === 'reception' || role === 'lab' || role === 'nutrition';
-  const [sub, setSub] = useState('questionnaire');
+  const [sub, setSub] = useState(start || 'questionnaire');
   const { data: rows = [] } = useRows<FormRow>('clinic_forms', { filters: [['patient_id', 'eq', P.id]], order: [['date', false], ['created_at', false]] });
   const [m, setM] = useState<{ kind: SheetKind; row?: FormRow | null } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const cnt = (k: string) => k === 'weight' ? null : rows.filter(r => r.kind === k).length;
+  const cnt = (k: string) => k === 'weight' || extra.some(x => x[0] === k) ? null : rows.filter(r => r.kind === k).length;
   const list = rows.filter(r => r.kind === sub);
   const intakeRow = useMemo(() => ({ id: '', patient_id: P.id, appointment_id: null, kind: 'intake', date: P.created_at?.slice(0, 10), timepoint: null, data: P.intake || {}, by_name: null, created_at: P.created_at } as FormRow), [P]);
   return <div>
-    <div className="sh-tabs">{SUB.map(([k, l]) => <button key={k} className={sub === k ? 'on' : ''} onClick={() => setSub(k)}>{l}{cnt(k) ? <em>{cnt(k)}</em> : null}</button>)}</div>
+    <div className="sh-tabs">{[...SUB, ...extra.map(([k, l]) => [k, l] as [string, string])].map(([k, l]) => <button key={k} className={sub === k ? 'on' : ''} onClick={() => setSub(k)}>{l}{cnt(k) ? <em>{cnt(k)}</em> : null}</button>)}</div>
+    {extra.map(([k, , el]) => sub === k ? <div key={k}>{el}</div> : null)}
     {sub === 'weight' && <WeightSheet P={P} canEdit={canEdit} />}
     {sub === 'labs' && <LabSheet P={P} canEdit={canEdit} />}
     {sub === 'intake' && <div className="card"><div className="sh-bar"><b>Intake form (استمارة تعارف)</b>{canEdit && <button className="btn sm pri" onClick={() => setM({ kind: 'intake', row: rows.find(r => r.kind === 'intake') || null })}><Icon n="edit" s={13} />Edit</button>}</div>

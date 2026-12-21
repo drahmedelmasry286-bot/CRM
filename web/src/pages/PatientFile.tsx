@@ -21,7 +21,8 @@ import { DrRequestModal, DrRequests, EditPatientModal, PostsFeed, RxView, UsedUn
 import { PostopModal, PreopModal } from '../components/ClinicalForms';
 import type { Appointment, Installment, Invoice, LabTest, Patient, Payment, Pkg, Refund, Task } from '../lib/types';
 
-const TABS = [['overview', 'Overview'], ['appts', 'Bookings'], ['pkgs', 'Surgeries'], ['sheets', 'Clinic sheets'], ['results', 'Results'], ['treatment', 'Treatment'], ['diet', 'Diet'], ['billing', 'Billing'], ['comments', 'Comments'], ['files', 'Files']] as const;
+const TABS = [['overview', 'Overview'], ['appts', 'Bookings'], ['pkgs', 'Surgeries'], ['sheets', 'Medical'], ['diet', 'Diet'], ['billing', 'Billing'], ['comments', 'Comments'], ['files', 'Files']] as const;
+type TabX = TabK | 'results' | 'treatment';
 type TabK = typeof TABS[number][0];
 const Svg = ({ html }: { html: string }) => <div dangerouslySetInnerHTML={{ __html: html }} />;
 
@@ -34,7 +35,7 @@ export default function PatientFile() {
   const { data: pkgs = [] } = useRows<Pkg>('packages', { filters: [['patient_id', 'eq', id]] });
   const { data: inbody = [] } = useRows<any>('inbody', { filters: [['patient_id', 'eq', id]], order: [['date']] });
   const { data: tasks = [] } = useRows<Task>('tasks', { filters: [['patient_id', 'eq', id], ['status', 'eq', 'open']], order: [['due']] });
-  const [modal, setModal] = useState<string | null>(null);
+  const [modal, setModal] = useState<string | null>(null); const [more, setMore] = useState(false);
   const P = prow?.[0];
   if (isLoading) return <Loading />;
   if (!P) return <div className="card empty">Patient not found. <Link to="/patients">Back to patients</Link></div>;
@@ -48,33 +49,33 @@ export default function PatientFile() {
         <div className="ph2-id"><div className="ph2-n"><h1>{P.name}</h1>{st.op || st.label === 'Surgery booked' || !app.can('patients') ? <span className={'pill ' + st.cls}>{st.op ? `Post-op · day ${daysBetween(st.op.date, today())}` : st.label}</span> : <StagePick p={P} label={st.label} cls={st.cls} />}</div>
           <div className="ph2-m">{P.gender}{P.dob ? ` · ${age(P.dob)} years` : ''}<i />File {P.file_no || '—'}<i />{doc(P.doctor_id).name}<i />{P.phone}</div></div>
         <div className="pabs2">
-          <button className="pab2 chat" onClick={() => setModal('wa')} title="WhatsApp"><Icon n="whatsapp" s={17} /><span>Chat</span></button>
-          <a className="pab2 call" href={`tel:${P.phone}`} title={P.phone}><Icon n="phone" s={17} /><span>Call</span></a>
-          {moneyOk && <button className="pab2 pay" onClick={() => setModal('pay')}><Icon n="money" s={17} /><span>Pay</span></button>}
-          {(app.cap('rx.write') || app.clinicalWrite) && <button className="pab2 req" onClick={() => setModal('req')} title="Request labs, a session, surgery or anything else"><Icon n="flag" s={17} /><span>Ask / note</span></button>}
-          {app.can('patients') && <button className="pab2 edit" onClick={() => setModal('edit')} title="Edit patient details"><Icon n="note" s={17} /><span>Edit</span></button>}
-          {app.can('calendar') && <button className="pab2 book" onClick={() => setModal('book')} title={nv ? `Next: ${fdate(nv.date)} ${hm(nv.time)}` : 'No visit booked'}><Icon n="calendar" s={17} /><span>Book</span></button>}
+          {app.can('calendar') && <button className="btn pri" onClick={() => setModal('book')} title={nv ? `Next: ${fdate(nv.date)} ${hm(nv.time)}` : 'No visit booked'}><Icon n="calendar" s={15} />Book a visit</button>}
+          {(app.cap('rx.write') || app.clinicalWrite) && <button className="btn" onClick={() => setModal('req')}><Icon n="flag" s={15} />Ask / note</button>}
+          <div style={{ position: 'relative' }}><button className="btn" onClick={() => setMore(!more)} aria-expanded={more}><Icon n="more" s={15} />More</button>
+            {more && <div className="pmore" onMouseLeave={() => setMore(false)}>
+              <button onClick={() => { setMore(false); setModal('wa'); }}><Icon n="whatsapp" s={15} />WhatsApp</button>
+              <a href={`tel:${P.phone}`}><Icon n="phone" s={15} />Call {P.phone}</a>
+              {moneyOk && <button onClick={() => { setMore(false); setModal('pay'); }}><Icon n="money" s={15} />Take a payment</button>}
+              {app.can('patients') && <button onClick={() => { setMore(false); setModal('edit'); }}><Icon n="note" s={15} />Edit patient details</button>}
+            </div>}</div>
         </div></div>
       <div className="ph2-s">
-        <div><span>Height</span><b>{P.medical?.height ? <>{P.medical.height} <small>cm</small></> : '—'}</b></div>
         <div><span>Weight</span><b>{cur ? <>{cur.weight} <small>kg</small></> : '—'}</b></div>
         <div><span>BMI</span><b>{cur ? bmi(cur.weight, P.medical?.height) ?? '—' : '—'}</b></div>
-        {app.clinical && <><div><span>Blood</span><b>{P.medical?.blood || '—'}</b></div><div className={allergy ? 'bad' : ''}><span>Allergies</span><b>{allergy || 'None'}</b></div><div className={chronic ? 'warn' : ''}><span>Chronic</span><b>{chronic || 'None'}</b></div></>}
+        {app.clinical && <><div className={allergy ? 'bad' : ''}><span>Allergies</span><b>{allergy || 'None'}</b></div><div className={chronic ? 'warn' : ''}><span>Chronic</span><b>{chronic || 'None'}</b></div></>}
         <div><span>Next visit</span><b>{nv ? `${short(nv.date)} ${hm(nv.time)}` : '—'}</b></div>
       </div>
     </div>
-    <nav className="ptabs3">{TABS.filter(t => t[0] !== 'billing' || moneyOk).map(([k, n]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>)}</nav>
+    <nav className="ptabs3">{TABS.filter(t => t[0] !== 'billing' || moneyOk).map(([k, n]) => <button key={k} className={tab === k || (k === 'sheets' && (tab as string) === 'results') || (k === 'sheets' && (tab as string) === 'treatment') ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>)}</nav>
     <div>
       {tab === 'overview' && app.clinical && <div className="card" style={{ marginBottom: 14 }}><div className="qs-qh"><h3>Summary from the team</h3><span className="small muted">questionnaire, labs, nutrition, requests and notes</span></div><DoctorSummary P={P} /></div>}
       {tab === 'overview' && <Overview P={P} appts={appts} inbody={inbody} tasks={tasks} st={st} go={setTab} />}
       {tab === 'appts' && <Appts P={P} appts={appts} tasks={tasks} onBook={(t?: string) => setModal(t ? 'book:' + t : 'book')} />}
-      {tab === 'results' && <Results P={P} inbody={inbody} op={st.op?.date} />}
-      {tab === 'treatment' && <Treatment P={P} />}
       {tab === 'billing' && moneyOk && <><UsedUnused P={P} /><Statement pid={P.id} name={P.name} /></>}
       {tab === 'comments' && <Comments P={P} />}
       {tab === 'diet' && <PatientDiet P={P} />}
       {tab === 'pkgs' && <PkgTab P={P} />}
-      {tab === 'sheets' && <PatientSheets P={P} />}
+      {['sheets', 'results', 'treatment'].includes(tab as string) && <PatientSheets P={P} start={(tab as string) === 'results' ? 'results' : (tab as string) === 'treatment' ? 'treatment' : undefined} extra={[['results', 'InBody & photos', <Results P={P} inbody={inbody} op={st.op?.date} />], ['treatment', 'Prescriptions & notes', <Treatment P={P} />]]} />}
       {tab === 'files' && <Files P={P} />}
     </div>
     {modal === 'wa' && <WaModal name={P.name} phone={P.phone} vars={{ doctor: nv ? doc(nv.doctor_id).name : doc(P.doctor_id).name, date: nv ? fdate(nv.date) : '', time: nv ? hm(nv.time) : '', clinic: 'Dr. Ahmed El Masry clinic' }} onClose={() => setModal(null)} />}
@@ -94,14 +95,7 @@ function Overview({ P, appts, inbody, tasks, st, go }: any) {
   const last = appts.filter((a: Appointment) => a.status === 'Done')[0], nv = appts.filter((a: Appointment) => a.date >= today() && ACTIVE.includes(a.status)).slice(-1)[0];
   const fu = tasks[0];
   return <div>
-    <DrRequests pid={P.id} compact />
     {(fu && fu.due < today()) && <div className="alertbar"><button onClick={() => go('appts')}><Icon n="flag" />Follow-up overdue: {fu.type}</button></div>}
-    <div className="vitrow">
-      <button className="card vcard" onClick={() => go('results')}><div className="vh"><span className="vi"><Icon n="scale" /></span>Weight</div><div className="vv"><b>{cur?.weight ?? '—'}</b><small>kg</small>{pre && cur && pre.weight > cur.weight && <span className="vtag">−{(pre.weight - cur.weight).toFixed(1)} kg</span>}</div></button>
-      <button className="card vcard" onClick={() => go('results')}><div className="vh"><span className="vi"><Icon n="activity" /></span>BMI</div><div className="vv"><b>{cur ? bmi(cur.weight, P.medical?.height) : '—'}</b></div></button>
-      <button className="card vcard" onClick={() => go('results')}><div className="vh"><span className="vi"><Icon n="target" /></span>Excess weight lost</div><div className="vv"><b>{ewl ?? '—'}</b><small>{ewl != null ? '%' : ''}</small></div></button>
-      <button className="card vcard" onClick={() => go('appts')}><div className="vh"><span className="vi"><Icon n="calendar" /></span>Next appointment</div><div className="vv"><b>{nv ? short(nv.date) : '—'}</b><small>{nv ? hm(nv.time) : 'not booked'}</small></div></button>
-    </div>
     <div className="ovgrid">
       <div className="card"><div className="card-h"><h2>Weight</h2><button className="lnk" onClick={() => go('results')}>All results →</button></div><Svg html={lineChart(inbody.map((x: any) => ({ d: x.date, v: +x.weight })), { w: 700, h: 220, op: st.op?.date })} /></div>
       <div className="ovside">
@@ -133,7 +127,7 @@ function Appts({ P, appts, tasks, onBook }: { P: Patient; appts: Appointment[]; 
   const up = shown.filter(a => a.date >= today() && ACTIVE.includes(a.status)).reverse(), past = shown.filter(a => !up.includes(a));
   const cnt = (k: 'all' | Kind) => live.filter(a => (k === 'all' || qKind(a) === k) && (!df || a.doctor_id === df) && a.date >= today() && ACTIVE.includes(a.status)).length;
   const tot = (k: 'all' | Kind) => live.filter(a => (k === 'all' || qKind(a) === k) && (!df || a.doctor_id === df)).length;
-  const KL: Record<string, string> = { all: 'All', appt: 'Appointments', session: 'Sessions', surgery: 'Surgeries' };
+  const KL: Record<string, string> = { all: 'All', appt: 'Consultations & follow-ups', session: 'Sessions', surgery: 'Surgeries' };
   const bookType = kf === 'surgery' ? 'Surgery' : kf === 'session' ? 'Session' : kf === 'appt' ? 'Consultation' : undefined;
   const item = (a: Appointment, isUp: boolean) => { const k = qKind(a); return <button key={a.id} className={'api ' + (isUp ? '' : 'past')} onClick={() => setOpen(a.id)}>
     <div className="apd"><b>{+a.date.slice(8)}</b><span>{short(a.date).split(' ')[1]}</span></div>
@@ -144,13 +138,13 @@ function Appts({ P, appts, tasks, onBook }: { P: Patient; appts: Appointment[]; 
   const what = kf === 'all' ? 'appointments' : KL[kf].toLowerCase();
   return <div>
     <div className="apf">
-      <div className="apf-k">{(['all', 'appt', 'session', 'surgery'] as const).map(k => <button key={k} className={'apf-b ' + (kf === k ? 'on' : '') + (k !== 'all' ? ' kk-' + k : '')} onClick={() => setKf(k)}>
+      <div className="apf-k">{(['all', 'appt', 'surgery'] as const).map(k => <button key={k} className={'apf-b ' + (kf === k ? 'on' : '') + (k !== 'all' ? ' kk-' + k : '')} onClick={() => setKf(k)}>
         {k !== 'all' && <i />}<span>{KL[k]}</span><em>{tot(k)}</em>{cnt(k) > 0 && <small>{cnt(k)} upcoming</small>}</button>)}</div>
       {docIds.length > 1 && <div className="perseg apf-d"><button className={!df ? 'on' : ''} onClick={() => setDf('')}>All doctors</button>{docIds.map(id => <button key={id} className={df === id ? 'on' : ''} onClick={() => setDf(id)}>{doc(id).name}</button>)}</div>}
     </div>
     <div className="card aps"><div className="aps-h"><h2>Upcoming {kf !== 'all' ? KL[kf].toLowerCase() : ''}</h2><span className="tcount">{up.length}</span><div className="grow" />{app_can && <>{SHOW_SESSIONS && <button className="btn sm" onClick={() => setCreate('Session')}><Icon n="sessions" s={14} />Create sessions</button>}<button className="btn sm" onClick={() => setCreate('Surgery')}><Icon n="pin" s={14} />Create surgery</button></>}<button className="btn sm pri" onClick={() => kf === 'surgery' || kf === 'session' ? onBook(bookType) : goBook(`/book?patient=${P.id}`)}><Icon n="plus" />{kf === 'surgery' ? 'Book surgery' : kf === 'session' ? 'Book session' : 'Book a visit'}</button></div>{up.map(a => item(a, true))}{!up.length && <div className="empty small">No upcoming {what}{df ? ` with ${doc(df).name}` : ''}</div>}</div>
-    {(kf === 'all' || kf === 'session' || kf === 'surgery') && pkgs.filter((x: any) => kf === 'all' || (kf === 'surgery') === (x.type === 'Surgery')).length > 0 && <div className="card aps"><div className="aps-h"><h2>Created sessions & surgeries</h2><span className="tcount">{pkgs.length}</span></div>
-      <div className="pkx">{pkgs.filter((x: any) => kf === 'all' || (kf === 'surgery') === (x.type === 'Surgery')).map((x: any) => { const A = appts.filter(a => a.package_id === x.id); const dn = A.filter(a => a.status === 'Done').length, bkd = A.filter(a => ACTIVE.includes(a.status)).length; const sur = x.type === 'Surgery'; const left = x.session_count - dn - bkd - (x.refunded_sessions || 0);
+    {(kf === 'all' || kf === 'surgery') && pkgs.filter((x: any) => x.type === 'Surgery').length > 0 && <div className="card aps"><div className="aps-h"><h2>Created sessions & surgeries</h2><span className="tcount">{pkgs.length}</span></div>
+      <div className="pkx">{pkgs.filter((x: any) => x.type === 'Surgery').map((x: any) => { const A = appts.filter(a => a.package_id === x.id); const dn = A.filter(a => a.status === 'Done').length, bkd = A.filter(a => ACTIVE.includes(a.status)).length; const sur = x.type === 'Surgery'; const left = x.session_count - dn - bkd - (x.refunded_sessions || 0);
         return <div key={x.id} id={'pk-' + x.id} className={'pkx-r' + (sur ? ' s' : '') + (hl === x.id ? ' hl' : '')}><span className={'apk ' + (sur ? 'k-s' : 'k-n')}>{sur ? 'Surgery' : 'Sessions'}</span><div className="pkx-n"><b>{ref.services.find(v => v.id === x.service_id)?.name || x.type}</b><span>{doc(x.doctor_id).name} · created {short(x.created)}{sur ? (x.checklist_path ? ' · checklist ✓' : ' · checklist missing') : ''}</span></div>
           <div className="pkx-p"><div className="bl-p"><i style={{ width: Math.round(dn / (x.session_count || 1) * 100) + '%' }} /></div><span className="small muted">{dn}/{x.session_count} done{bkd ? ` · ${bkd} booked` : ''}</span></div>
           <div className="row" style={{ gap: 6 }}>{sur && <button className="btn sm" onClick={() => setSg(x.id)}>Open</button>}{app_can && x.status === 'Active' && left > 0 && <button className="btn sm pri" onClick={() => setBk(x)}>Book {sur ? 'date' : 'next'}</button>}</div></div>; })}</div></div>}
