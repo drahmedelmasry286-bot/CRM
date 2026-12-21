@@ -40,7 +40,7 @@ function Guard({ page, el }: { page: string; el: ReactElement }) {
   const { can } = useApp();
   return can(page) ? el : <Empty icon="shield" title="No access" text="Your role can't open this page." />;
 }
-const HOME: Record<string, string> = { agent: '/leads', supervisor: '/leads', reception: '/reception', doctor: '/queue', drassist: '/stations', nurse: '/stations', nurseassist: '/stations', lab: '/stations', nutrition: '/stations', accountant: '/payments', marketing: '/reports', forms: '/form-submissions' };
+const HOME: Record<string, string> = { agent: '/leads', supervisor: '/leads', reception: '/reception', doctor: '/queue', drassist: '/assistant', nurse: '/inbody', nurseassist: '/inbody', lab: '/labs', nutrition: '/nutrition', accountant: '/payments', marketing: '/reports', forms: '/form-submissions' };
 function Shell() {
   const { ready, session, me, role } = useApp();
   if (!ready) return <div className="login"><p className="muted">Loading…</p></div>;
@@ -66,6 +66,10 @@ function Shell() {
       <Route path="due" element={<Guard page="due" el={<Due />} />} />
       <Route path="reception" element={<Guard page="reception" el={<Reception />} />} />
       <Route path="diets" element={<Guard page="diets" el={<Diets />} />} />
+      <Route path="labs" element={<Guard page="st_lab" el={<Stations fixed="lab" key="lab" />} />} />
+      <Route path="inbody" element={<Guard page="st_inbody" el={<Stations fixed="inbody" key="inbody" />} />} />
+      <Route path="assistant" element={<Guard page="st_assistant" el={<Stations fixed="assistant" key="assistant" />} />} />
+      <Route path="nutrition" element={<Guard page="st_nutrition" el={<Stations fixed="nutrition" key="nutrition" />} />} />
       <Route path="stations" element={<Guard page="stations" el={<Stations />} />} />
       <Route path="bookings-log" element={<Guard page="bookingslog" el={<BookingsLog />} />} />
       <Route path="queue" element={<Guard page="queue" el={<Queue />} />} />

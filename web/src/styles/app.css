@@ -2038,3 +2038,14 @@ tr.stq-e td{color:var(--muted);font-size:12.5px;text-align:center}
 .nfm table{width:100%;border-collapse:collapse}.nfm-t{white-space:pre-line;font-size:13.5px}
 .fb-to{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}.fb-to span{font-size:12.5px;font-weight:600;color:var(--muted)}
 .fb-to button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 11px;font-size:12px;cursor:pointer}.fb-to button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+
+/* ===== check-in route & journey ===== */
+.ci-h{margin:14px 0 8px;font-size:14px}
+.ci-route{width:100%;border:1px solid var(--line);border-radius:10px;border-collapse:separate;border-spacing:0;overflow:hidden}
+.ci-route td{padding:9px 12px}.ci-route tr.off td{opacity:.55}.ci-route tr.off td:last-child{opacity:1}
+.ci-n{width:36px;font-weight:800;font-size:16px;color:var(--brand);text-align:center}
+.ci-route .yn button{padding:5px 12px;font-size:12.5px}
+.jy-open{display:flex;flex-direction:column;align-items:flex-start;gap:3px;border:0;background:transparent;padding:0;cursor:pointer;text-align:start}
+.jy-open>span{font-size:11.5px;font-weight:600;color:var(--info)}.jy-open:hover>span{text-decoration:underline}
+.jy{width:100%}.jy td{vertical-align:top}.jy-note{white-space:pre-line;font-size:13px;max-width:320px}
+table:not(.ptable) tbody tr.jy-e td{background:#eef2f9!important}

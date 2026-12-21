@@ -7,7 +7,7 @@ import { qKind } from '../lib/clinic';
 import { Avatar, Icon, Modal, Search } from '../components/ui';
 import { AddServiceModal, ApptModal, BookModal, NewPatientModal, PayModal } from '../components/modals';
 import { DayPick } from '../components/DayPick';
-import { CheckInModal, RouteChips } from '../components/journey';
+import { CheckInModal, JourneyModal, RouteChips } from '../components/journey';
 import { chargeVisit } from '../lib/ledger';
 import { dur, minsBetween, stepsOf, stepTo, ST_INFO, whereIs, type Step } from '../lib/journey';
 import type { Appointment } from '../lib/types';
@@ -98,7 +98,7 @@ export default function Reception() {
             <td><div className="rct-p"><Avatar name={a.name} size={28} /><div><a className="rc2-n" href={a.patient_id ? `/patients/${a.patient_id}` : '#'} onClick={e => { e.preventDefault(); a.patient_id ? nav(`/patients/${a.patient_id}`) : setM({ k: 'appt', id: a.id }); }}>{a.name}</a><span className="small muted">{a.phone}</span>{tags.length > 0 && <div className="rc2-tags">{tags.map(([c, t]) => <span key={t} className={'rc2-tag ' + c}>{t}</span>)}</div>}</div></div></td>
             <td className="rct-v">{kindOf(a) ? <span className={'vk tone-' + VISITS[kindOf(a)!].tone}>{VISITS[kindOf(a)!].short}</span> : <b>{a.type}</b>}<span>{a.type === 'Surgery' ? doc(a.doctor_id).name : ref.branches.find(b => b.id === a.branch_id)?.name || doc(a.doctor_id).name}</span></td>
             <td><span className={'stpill ' + sl[1]}>{s === 'station' && w.text ? w.text : sl[0]}</span></td>
-            <td>{st.length > 0 && <RouteChips steps={st} />}{inClinic && <div className="rct-tin">{inClinic}</div>}{!st.length && !inClinic && <span className="muted small">—</span>}</td>
+            <td>{st.length > 0 && <button type="button" className="jy-open" title="See each station's times and notes" onClick={() => setM({ k: 'jy', a })}><RouteChips steps={st} /><span>Times & notes ›</span></button>}{inClinic && <div className="rct-tin">{inClinic}</div>}{!st.length && !inClinic && <span className="muted small">—</span>}</td>
             <td><div className="rct-a">
               {['arrive', 'late'].includes(s) && isToday && <button className="btn sm pri" onClick={() => setM({ k: 'checkin', a })}><Icon n="check" s={13} />Check in</button>}
               {['station', 'wait'].includes(s) && <select className="rc2-send" value="" aria-label="Send in to a room" onChange={e => e.target.value && act(a, 'With doctor', 'Sent in to doctor', { room_id: e.target.value })}><option value="">Send in…</option>{ref.rooms.filter(r => r.type !== 'Surgery' && !busyRooms.has(r.id) && (!a.branch_id || !r.branch_id || r.branch_id === a.branch_id) && (!(r.doctors || []).length || (r.doctors || []).includes(a.doctor_id || ''))).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>}
@@ -111,6 +111,7 @@ export default function Reception() {
     </div>
     {m?.k === 'appt' && <ApptModal id={m.id} onClose={() => setM(null)} />}
     {m?.k === 'checkin' && <CheckInModal a={m.a} onClose={() => setM(null)} />}
+    {m?.k === 'jy' && <JourneyModal a={m.a} onClose={() => setM(null)} />}
     {m?.k === 'book' && <Modal title="Book" onClose={() => setM(null)}><div className="bk-choose">
       <button onClick={() => setM({ k: 'bappt' })}><Icon n="calendar" s={20} /><b>Appointment</b><span>Consultation or follow-up</span></button>
       <button onClick={() => setM({ k: 'bsess' })}><Icon n="sessions" s={20} /><b>Session</b><span>Book one of the patient's created sessions</span></button>

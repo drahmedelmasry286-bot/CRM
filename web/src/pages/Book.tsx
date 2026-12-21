@@ -84,7 +84,7 @@ export default function Book() {
     <div className="bk-main">
       {/* 1. who */}
       <section className="bk-s"><h2 className="bk-h"><span>1</span>Who is the patient?</h2>
-        {!newQ && <PersonPicker value={person} onChange={pick} onNew={q => { setPerson(null); setNewQ(q); }} />}
+        {newQ == null && <PersonPicker value={person} onChange={pick} onNew={q => { setPerson(null); setNewQ(q); }} />}
         {newQ != null && <QuickIntake init={newQ} onCancel={() => { setNewQ(null); setPerson(null); }} onCreated={p => { setNewQ(null); setPerson({ kind: 'patient', id: p.id, name: p.name, phone: p.phone, sub: '' }); setP(p); }} />}
         {P && st && <div className={'bk-pt k-' + st.key}>
           <table className="bk-facts"><tbody>

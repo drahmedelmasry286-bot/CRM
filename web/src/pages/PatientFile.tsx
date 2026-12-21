@@ -237,7 +237,7 @@ function Results({ P, inbody, op }: { P: Patient; inbody: any[]; op?: string }) 
     {modal === 'meas' && <MeasModal P={P} onClose={() => setModal(null)} />}
   </div>;
 }
-function InbodyModal({ P, onClose }: { P: Patient; onClose: () => void }) {
+export function InbodyModal({ P, onClose }: { P: Patient; onClose: () => void }) {
   const { me, toast, log } = useApp(); const inv = useInvalidate();
   const [f, setF] = useState({ date: today(), weight: '', fat: '', muscle: '', note: '' }); const [files, setFiles] = useState<File[]>([]);
   const save = async () => { if (!(+f.weight > 20) && !files.length) return toast('Enter the weight or attach the InBody print-out', 'err'); try { if (files.length) { await uploadFiles(P.id, files, 'InBody'); inv('attachments'); } if (!(+f.weight > 20)) { log('Uploaded InBody', P.name); toast('Uploaded'); onClose(); return; } await insert('inbody', { id: newId('IB'), patient_id: P.id, date: f.date, weight: +f.weight, data: { ...(f.fat ? { fat: +f.fat } : {}), ...(f.muscle ? { muscle: +f.muscle } : {}), by: me?.name }, note: f.note || null }); log('Added weight', P.name); inv('inbody'); toast('Saved'); onClose(); } catch (e: any) { toast(e.message, 'err'); } };

@@ -1,7 +1,7 @@
 // Check-in with the patient's route, and the small route chips shown on reception.
 import { useState } from 'react';
 import { useApp } from '../lib/app';
-import { insert, update, useInvalidate } from '../lib/db';
+import { insert, update, useInvalidate, useRows } from '../lib/db';
 import { chargeVisit } from '../lib/ledger';
 import { defaultRoute, dur, minsBetween, ORDER, startRoute, ST_INFO, type Station, type Step } from '../lib/journey';
 import type { Appointment } from '../lib/types';
@@ -14,8 +14,8 @@ export function CheckInModal({ a, onClose }: { a: Appointment; onClose: () => vo
   const k = kindOf(a);
   const [route, setRoute] = useState<Station[]>(defaultRoute(a)); const [busy, setBusy] = useState(false);
   const [labs, setLabs] = useState<'in' | 'out' | 'no'>(defaultRoute(a).includes('lab') ? 'in' : 'no');
-  const flip = (s: Station) => { setRoute(r => r.includes(s) ? r.filter(x => x !== s) : [...r, s]); if (s === 'lab') setLabs(route.includes('lab') ? 'no' : 'in'); };
-  const setL = (v: 'in' | 'out' | 'no') => { setLabs(v); setRoute(r => v === 'in' ? (r.includes('lab') ? r : [...r, 'lab']) : r.filter(x => x !== 'lab')); };
+  const setOn = (s: Station, on: boolean) => setRoute(r => on ? (r.includes(s) ? r : [...r, s]) : r.filter(x => x !== s));
+  const setL = (v: 'in' | 'out' | 'no') => { setLabs(v); setOn('lab', v === 'in'); };
   const R = ORDER.filter(s => route.includes(s));
   const go = async () => {
     if (!R.length && k !== 'coach') return toast('Choose at least one station', 'err');
@@ -33,10 +33,17 @@ export function CheckInModal({ a, onClose }: { a: Appointment; onClose: () => vo
   };
   return <Modal title={'Check in · ' + a.name} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={go}><Icon n="check" />Check in</button></>}>
     {k && <div className={'ci-kind tone-' + VISITS[k].tone}><b>{VISITS[k].label}</b><span>{VISITS[k].hint}</span></div>}
-    {route.includes('lab') || labs !== 'no' || k === 'new' || k === 'postop_labs' ? <div className="ci-labs"><span>Labs</span><div className="perseg">{([['in', 'In the clinic today'], ['out', 'Done outside (brings results)'], ['no', 'Not today']] as const).map(([v, l]) => <button key={v} className={labs === v ? 'on' : ''} onClick={() => setL(v)}>{l}</button>)}</div></div> : null}
-    <p className="small muted" style={{ margin: '10px 0 6px' }}>Route today, in order. Tap a station to add or remove it.</p>
-    <div className="jr-pick">{ORDER.filter(s => s !== 'nurse' || route.includes('nurse')).map(s => <button key={s} type="button" className={route.includes(s) ? 'on' : ''} onClick={() => flip(s)}><Icon n={ST_INFO[s].icon} s={18} /><b>{ST_INFO[s].label}</b><span>{ST_INFO[s].who}</span>{route.includes(s) && <em>{R.indexOf(s) + 1}</em>}</button>)}</div>
-    {R.length > 0 && <div className="jr-line">{R.map((s, i) => <span key={s}>{i > 0 && <i>→</i>}{ST_INFO[s].label}</span>)}</div>}
+    <h4 className="ci-h">Where does the patient go today?</h4>
+    <table className="ci-route"><tbody>
+      {(['lab', 'inbody', 'assistant', 'nutrition', 'doctor'] as Station[]).map(s => { const on = route.includes(s); const n = R.indexOf(s) + 1;
+        return <tr key={s} className={on ? 'on' : 'off'}>
+          <td className="ci-n">{on ? n : '–'}</td>
+          <td><b>{ST_INFO[s].label}</b><div className="small muted">{ST_INFO[s].who}</div></td>
+          <td style={{ textAlign: 'right' }}>{s === 'lab'
+            ? <div className="yn">{([['in', 'In the clinic'], ['out', 'Done outside'], ['no', 'Skip']] as const).map(([v, l]) => <button key={v} type="button" className={labs === v ? 'on' : ''} onClick={() => setL(v)}>{l}</button>)}</div>
+            : <div className="yn"><button type="button" className={on ? 'on' : ''} onClick={() => setOn(s, true)}>Goes</button><button type="button" className={!on ? 'on' : ''} onClick={() => setOn(s, false)}>Skip</button></div>}</td></tr>; })}
+    </tbody></table>
+    <div className="jr-line">{R.length ? R.map((s, i) => <span key={s}>{i > 0 && <i>→</i>}{ST_INFO[s].label}</span>) : <span className="muted">No stations: the patient is only checked in</span>}{labs === 'out' && <span className="muted small" style={{ marginInlineStart: 10 }}>· labs done outside</span>}</div>
   </Modal>;
 }
 
@@ -44,4 +51,24 @@ export function CheckInModal({ a, onClose }: { a: Appointment; onClose: () => vo
 export function RouteChips({ steps }: { steps: Step[] }) {
   if (!steps.length) return null;
   return <div className="jr-chips">{steps.map((s, i) => <span key={s.id} className={'jr-c s-' + s.status.toLowerCase()} title={`${ST_INFO[s.station].label}: ${s.status}${s.note ? ' · ' + s.note : ''}`}>{i > 0 && <i>›</i>}{s.status === 'Done' && '✓ '}{ST_INFO[s.station].label}{s.status === 'In' && s.started_at ? ` · ${dur(minsBetween(s.started_at))}` : ''}</span>)}</div>;
+}
+
+/** The patient's day in the clinic: each station, when they went in and left, who saw them and what they wrote. */
+export function JourneyModal({ a, onClose }: { a: Appointment; onClose: () => void }) {
+  const { data: steps = [] } = useRows<Step>('visit_steps', { filters: [['appointment_id', 'eq', a.id]], order: [['seq']] });
+  const { data: evs = [] } = useRows<any>('appointment_events', { filters: [['appointment_id', 'eq', a.id]], order: [['t']] });
+  const t = (x?: string | null) => x ? new Date(x).toTimeString().slice(0, 5) : '—';
+  const cin = evs.find((e: any) => /Checked in/.test(e.text)); const fin = [...evs].reverse().find((e: any) => /Visit finished|Completed visit|Marked done/.test(e.text));
+  return <Modal wide title={`${a.name} · today in the clinic`} onClose={onClose}>
+    <table className="jy"><thead><tr><th>Station</th><th>Went in</th><th>Left</th><th>Time</th><th>By</th><th>Note</th></tr></thead><tbody>
+      <tr className="jy-e"><td><b>Arrived</b></td><td>{t(a.arrived_at || cin?.t)}</td><td /><td /><td className="small">{cin?.by_name || ''}</td><td className="small muted">{cin?.text?.replace(/^Checked in · ?/, '') || ''}</td></tr>
+      {steps.map(s => <tr key={s.id} className={'jy-s s-' + s.status.toLowerCase()}>
+        <td><b>{ST_INFO[s.station].label}</b><div className="small muted">{s.status === 'Done' ? 'Left' : s.status === 'In' ? 'Inside now' : s.status === 'Skipped' ? 'Skipped' : 'Waiting'}</div></td>
+        <td>{t(s.started_at)}</td><td>{s.status === 'Done' || s.status === 'Skipped' ? t(s.done_at) : '—'}</td>
+        <td className="small">{s.started_at ? dur(minsBetween(s.started_at, s.done_at)) : '—'}</td>
+        <td className="small">{s.status === 'Waiting' ? '—' : s.by_name || '—'}</td><td className="jy-note">{s.note || <span className="muted">—</span>}</td></tr>)}
+      {fin && <tr className="jy-e"><td><b>Left the clinic</b></td><td /><td>{t(fin.t)}</td><td className="small">{cin ? dur(minsBetween(cin.t, fin.t)) + ' in total' : ''}</td><td className="small">{fin.by_name}</td><td /></tr>}
+      {!steps.length && <tr><td colSpan={6}><div className="empty small">No route for this visit.</div></td></tr>}
+    </tbody></table>
+  </Modal>;
 }
