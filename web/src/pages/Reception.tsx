@@ -13,7 +13,7 @@ import { dur, minsBetween, nextStation, sendTo, stepsOf, stepTo, ST_INFO, whereI
 import type { Appointment } from '../lib/types';
 import { NotesForMe } from '../components/drview';
 import { byTurn, deskOfAppt, DESK_KEYS, DESKS, isLate, kindOf, myDesk, SHOW_SESSIONS, VISITS, type Desk } from '../lib/visits';
-import { ClinicMap, RouteMap } from '../components/flowmap';
+import { RouteMap } from '../components/flowmap';
 import { DecisionModal } from '../components/summary';
 
 // one colour per status (row stripe + pill)
@@ -46,7 +46,6 @@ export default function Reception() {
   const [q, setQ] = useState(''); const [m, setM] = useState<any>(null); const [more, setMore] = useState(false);
   const evT = (id: string, re: RegExp) => (events as any[]).filter(x => x.appointment_id === id && re.test(x.text)).map(x => x.t).sort()[0] as string | undefined;
   const fixedDesk = myDesk(me); const [deskSel, setDeskSel] = useState<Desk | ''>(''); const desk = fixedDesk || deskSel;
-  const [showMap, setShowMap] = useState(true);
   const live = appts.filter(a => !['Cancelled', 'Rescheduled'].includes(a.status) && (!desk || deskOfAppt(a) === desk));
   const deskTypes = TYPES.filter(([k]) => !desk || (k === 'surgery' ? DESKS[desk].surgery : (DESKS[desk].kinds as string[]).includes(k)));
   const S = (a: Appointment) => stepsOf(steps, a.id);
@@ -78,8 +77,6 @@ export default function Reception() {
 
     {fixedDesk ? <div className={'desk-b tone-' + DESKS[fixedDesk].tone}><Icon n="users" s={16} /><b>Your team: {DESKS[fixedDesk].label}</b><span>You see only the {DESKS[fixedDesk].label.toLowerCase()} patients</span></div>
       : <div className="desk-sel">{([['', 'All teams'], ...DESK_KEYS.map(k => [k, DESKS[k].label])] as [Desk | '', string][]).map(([k, l]) => <button key={k} className={(desk === k ? 'on ' : '') + (k ? 'tone-' + DESKS[k as Desk].tone : '')} onClick={() => setDeskSel(k)}>{l}<em>{appts.filter(a => !['Cancelled', 'Rescheduled'].includes(a.status) && (!k || deskOfAppt(a) === k)).length}</em></button>)}</div>}
-    {isToday && showMap && <ClinicMap list={live} stage={a => stg(a) as any} stepsOf={S} next={a => nextStation(a, S(a))} onOpen={a => setM({ k: 'jy', a })} />}
-    {isToday && <div className="fmap-tg"><button className="lnk small" onClick={() => setShowMap(!showMap)}>{showMap ? 'Hide the map' : 'Show the map of the clinic'}</button></div>}
     <div>
       <div>
         <div className="rcfil card">
