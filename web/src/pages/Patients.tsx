@@ -7,11 +7,13 @@ import { addDays, age, daysBetween, fdate, hm, nf, today } from '../lib/format';
 import { Avatar, CountTabs, Icon, Loading, Search } from '../components/ui';
 import { NewPatientModal } from '../components/modals';
 import type { Appointment, Patient, Pkg, Task } from '../lib/types';
+import { deskOfPatient, DESKS, myDesk } from '../lib/visits';
 
 export default function Patients() {
   const { money, doc, ref, me, role } = useApp(); const nav = useNavigate();
   const { data: pats, isLoading } = useRows<Patient>('patients', { order: [['created_at', false]] });
-  const { data: appts = [] } = useRows<Appointment>('appointments', { select: 'id,patient_id,date,time,type,status,package_id' });
+  const { data: appts = [] } = useRows<Appointment>('appointments', { select: 'id,patient_id,date,time,type,status,package_id,visit_kind' });
+  const desk = myDesk(me);
   const { data: pkgs = [] } = useRows<Pkg>('packages', { select: 'id,patient_id,type,status' });
   const { data: tasks = [] } = useRows<Task>('tasks', { select: 'id,patient_id,due,type,status', filters: [['status', 'eq', 'open']] });
   const { data: inb = [] } = useRows('inbody', { select: 'patient_id,date,weight', order: [['date']] });
@@ -26,12 +28,13 @@ export default function Patients() {
     return { p, st, cur, pre, nx, balance, att: !!att || (nx && nx.d < today()) };
   }), [pats, appts, pkgs, tasks, inb, bal]);
   const from = opened === 'month' ? today().slice(0, 8) + '01' : opened === '30' ? addDays(today(), -29) : opened === '90' ? addDays(today(), -89) : '';
-  const base = rows.filter(r => (!dc || r.p.doctor_id === dc) && (!from || r.p.created_at >= from) && (!q || (r.p.name + r.p.phone + (r.p.file_no || '') + (r.p.national_id || '')).toLowerCase().includes(q.toLowerCase())));
+  const base = rows.filter(r => (!desk || deskOfPatient(r.p as any, appts) === desk) && (!dc || r.p.doctor_id === dc) && (!from || r.p.created_at >= from) && (!q || (r.p.name + r.p.phone + (r.p.file_no || '') + (r.p.national_id || '')).toLowerCase().includes(q.toLowerCase())));
   const cnt = { all: base.length, consult: base.filter(r => r.st.key === 'consult').length, pre: base.filter(r => r.st.key === 'pre').length, post: base.filter(r => r.st.key === 'post').length, att: base.filter(r => r.att).length, bal: base.filter(r => r.balance > 0).length };
   const L = base.filter(r => chip === 'all' || (chip === 'att' ? r.att : chip === 'bal' ? r.balance > 0 : r.st.key === chip));
   if (isLoading) return <Loading />;
   const sd = (d: string) => { const n = daysBetween(today(), d); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : fdate(d); };
   return <div>
+    {desk && <div className={'desk-b tone-' + DESKS[desk].tone}><b>Your team: {DESKS[desk].label}</b><span>Only your team's patients are shown</span></div>}
     <div className="fu2-top"><CountTabs value={chip} onChange={setChip} tabs={[['all', 'All files', cnt.all], ['consult', 'Consultation', cnt.consult], ['pre', 'Surgery booked', cnt.pre], ['post', 'Post-op', cnt.post], ['att', 'Need attention', cnt.att, 'bad'], ...(money ? [['bal', 'With balance', cnt.bal, 'bad'] as [string, string, number, string]] : [])]} />
       <button className="btn pri" onClick={() => setAdd(true)}><Icon n="plus" />New patient</button></div>
     <div className="card fu2-bar"><Search value={q} onChange={setQ} placeholder="Name, phone, file number or national ID" />

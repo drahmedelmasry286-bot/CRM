@@ -1,3 +1,4 @@
+import { arabicOn } from './autoAr';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
@@ -23,7 +24,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [ref, setRef] = useState<Ref>(empty);
   const [ready, setReady] = useState(false);
   const [lang, setLangS] = useState(() => { try { return localStorage.getItem('lang') || 'en'; } catch { return 'en'; } });
-  useEffect(() => { document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; document.documentElement.lang = lang; }, [lang]);
+  useEffect(() => { document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; document.documentElement.lang = lang; arabicOn(lang === 'ar'); }, [lang]);
   const [toasts, setToasts] = useState<{ id: number; msg: string; kind: string }[]>([]);
 
   const reloadRef = async () => {
@@ -60,7 +61,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const P = role ? permsFor(role, ref.settings.role_perms) : null;
   const toast = (msg: string, kind: 'ok' | 'err' = 'ok') => { const id = Date.now() + Math.random(); setToasts(t => [...t, { id, msg, kind }]); setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4200); };
   const ctx: Ctx = {
-    session, me, ready, ref, reloadRef, role, lang, setLang: (l: string) => { setLangS(l); try { localStorage.setItem('lang', l); } catch { /* ignore */ } },
+    session, me, ready, ref, reloadRef, role, lang, setLang: (l: string) => { try { localStorage.setItem('lang', l); } catch { /* ignore */ } if (l === 'en' && lang === 'ar') { window.location.reload(); return; } setLangS(l); },
     can: p => !!P && (!!P.pages[p] || (p === 'action' && me?.role !== 'forms')), cap: k => !!P?.caps[k],
     money: !!P?.caps['money.view'], clinical: !!P?.caps['medical.view'], clinicalWrite: !!P?.caps['medical.edit'],
     doc: id => ref.doctors.find(d => d.id === id) || ({ id: '', name: '—', specs: [], start_hour: 10, end_hour: 18, week: {}, active: true } as Doctor),

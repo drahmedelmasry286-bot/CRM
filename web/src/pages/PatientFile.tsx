@@ -17,11 +17,12 @@ import { PatientDiet } from '../components/diet';
 import { PkgTab } from '../components/pkgtab';
 import { PatientSheets } from '../components/sheets';
 import { DoctorSummary, TeamNote } from '../components/drview';
+import { PatientSummary } from '../components/summary';
 import { DrRequestModal, DrRequests, EditPatientModal, PostsFeed, RxView, UsedUnused } from '../components/clinic2';
 import { PostopModal, PreopModal } from '../components/ClinicalForms';
 import type { Appointment, Installment, Invoice, LabTest, Patient, Payment, Pkg, Refund, Task } from '../lib/types';
 
-const TABS = [['overview', 'Overview'], ['appts', 'Bookings'], ['pkgs', 'Surgeries'], ['sheets', 'Medical'], ['diet', 'Diet'], ['billing', 'Billing'], ['comments', 'Comments'], ['files', 'Files']] as const;
+const TABS = [['overview', 'Summary'], ['appts', 'Visits'], ['sheets', 'Medical'], ['pkgs', 'Surgery'], ['billing', 'Money'], ['comments', 'Notes & files']] as const;
 type TabX = TabK | 'results' | 'treatment';
 type TabK = typeof TABS[number][0];
 const Svg = ({ html }: { html: string }) => <div dangerouslySetInnerHTML={{ __html: html }} />;
@@ -46,7 +47,7 @@ export default function PatientFile() {
   return <div className="pf4">
     <div className="card ph2">
       <div className="ph2-top"><Avatar name={P.name} size={52} />
-        <div className="ph2-id"><div className="ph2-n"><h1>{P.name}</h1>{st.op || st.label === 'Surgery booked' || !app.can('patients') ? <span className={'pill ' + st.cls}>{st.op ? `Post-op · day ${daysBetween(st.op.date, today())}` : st.label}</span> : <StagePick p={P} label={st.label} cls={st.cls} />}</div>
+        <div className="ph2-id"><div className="ph2-n"><h1>{P.name}</h1>{P.track === 'capsule' ? <span className="pill vk tone-pink">Capsule patient</span> : st.op || st.label === 'Surgery booked' || !app.can('patients') ? <span className={'pill ' + st.cls}>{st.op ? `Post-op · day ${daysBetween(st.op.date, today())}` : st.label}</span> : <StagePick p={P} label={st.label} cls={st.cls} />}</div>
           <div className="ph2-m">{P.gender}{P.dob ? ` · ${age(P.dob)} years` : ''}<i />File {P.file_no || '—'}<i />{doc(P.doctor_id).name}<i />{P.phone}</div></div>
         <div className="pabs2">
           {app.can('calendar') && <button className="btn pri" onClick={() => setModal('book')} title={nv ? `Next: ${fdate(nv.date)} ${hm(nv.time)}` : 'No visit booked'}><Icon n="calendar" s={15} />Book a visit</button>}
@@ -63,20 +64,19 @@ export default function PatientFile() {
         <div><span>Weight</span><b>{cur ? <>{cur.weight} <small>kg</small></> : '—'}</b></div>
         <div><span>BMI</span><b>{cur ? bmi(cur.weight, P.medical?.height) ?? '—' : '—'}</b></div>
         {app.clinical && <><div className={allergy ? 'bad' : ''}><span>Allergies</span><b>{allergy || 'None'}</b></div><div className={chronic ? 'warn' : ''}><span>Chronic</span><b>{chronic || 'None'}</b></div></>}
-        <div><span>Next visit</span><b>{nv ? `${short(nv.date)} ${hm(nv.time)}` : '—'}</b></div>
       </div>
     </div>
-    <nav className="ptabs3">{TABS.filter(t => t[0] !== 'billing' || moneyOk).map(([k, n]) => <button key={k} className={tab === k || (k === 'sheets' && (tab as string) === 'results') || (k === 'sheets' && (tab as string) === 'treatment') ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>)}</nav>
+    <nav className="ptabs3">{TABS.filter(t => (t[0] !== 'billing' || moneyOk) && (t[0] !== 'pkgs' || pkgs.length > 0 || appts.some(a => a.type === 'Surgery'))).map(([k, n]) => <button key={k} className={tab === k || (k === 'sheets' && (tab as string) === 'results') || (k === 'sheets' && (tab as string) === 'treatment') ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>)}</nav>
     <div>
-      {tab === 'overview' && app.clinical && <div className="card" style={{ marginBottom: 14 }}><div className="qs-qh"><h3>Summary from the team</h3><span className="small muted">questionnaire, labs, nutrition, requests and notes</span></div><DoctorSummary P={P} /></div>}
-      {tab === 'overview' && <Overview P={P} appts={appts} inbody={inbody} tasks={tasks} st={st} go={setTab} />}
+      {tab === 'overview' && <PatientSummary P={P as any} onTab={setTab} />}
+      {tab === 'overview' && app.clinical && <details className="card psum-team"><summary><b>From the team</b><span className="small muted">questionnaire, labs, nutrition, requests and notes</span></summary><DoctorSummary P={P} /></details>}
       {tab === 'appts' && <Appts P={P} appts={appts} tasks={tasks} onBook={(t?: string) => setModal(t ? 'book:' + t : 'book')} />}
       {tab === 'billing' && moneyOk && <><UsedUnused P={P} /><Statement pid={P.id} name={P.name} /></>}
-      {tab === 'comments' && <Comments P={P} />}
-      {tab === 'diet' && <PatientDiet P={P} />}
+      {tab === 'comments' && <><Comments P={P} /><div style={{ marginTop: 14 }}><Files P={P} /></div></>}
+      {(tab as string) === 'diet' && <PatientDiet P={P} />}
       {tab === 'pkgs' && <PkgTab P={P} />}
-      {['sheets', 'results', 'treatment'].includes(tab as string) && <PatientSheets P={P} start={(tab as string) === 'results' ? 'results' : (tab as string) === 'treatment' ? 'treatment' : undefined} extra={[['results', 'InBody & photos', <Results P={P} inbody={inbody} op={st.op?.date} />], ['treatment', 'Prescriptions & notes', <Treatment P={P} />]]} />}
-      {tab === 'files' && <Files P={P} />}
+      {['sheets', 'results', 'treatment'].includes(tab as string) && <PatientSheets P={P} start={(tab as string) === 'results' ? 'results' : (tab as string) === 'treatment' ? 'treatment' : undefined} extra={[['results', 'InBody & photos', <Results P={P} inbody={inbody} op={st.op?.date} />], ['treatment', 'Prescriptions & notes', <Treatment P={P} />], ['diet', 'Diet plan', <PatientDiet P={P} />]]} />}
+      {(tab as string) === 'files' && <Files P={P} />}
     </div>
     {modal === 'wa' && <WaModal name={P.name} phone={P.phone} vars={{ doctor: nv ? doc(nv.doctor_id).name : doc(P.doctor_id).name, date: nv ? fdate(nv.date) : '', time: nv ? hm(nv.time) : '', clinic: 'Dr. Ahmed El Masry clinic' }} onClose={() => setModal(null)} />}
     {modal === 'pay' && <PayModal patientId={P.id} onClose={() => setModal(null)} />}

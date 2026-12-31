@@ -255,6 +255,7 @@ export function SurgeryModal({ patientId, rescheduleId, packageId, onClose }: { 
   const [docId, setDocId] = useState(''); const [hosp, setHosp] = useState(ref.hospitals.length === 1 ? ref.hospitals[0].id : '');
   const [later, setLater] = useState(false); const [disc, setDisc] = useState('');
   const [date, setDate] = useState(''); const [time, setTime] = useState(''); const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<'deposit_rest' | 'deposit_half_rest' | 'full'>('deposit_rest'); const [dep, setDep] = useState(String(+(ref.settings.surgery_deposit ?? 5000) || 5000)); const [halfOn, setHalfOn] = useState('');
   const { data: team = [] } = useRows<any>('team_members', { filters: [['active', 'eq', true]], order: [['name']] });
   const [an, setAn] = useState(''); const [lab, setLab] = useState(''); const [asst, setAsst] = useState<string[]>([]); const [ck, setCk] = useState<File | null>(null);
   const tm = (r: string) => (team as any[]).filter(t => t.role === r);
@@ -293,6 +294,12 @@ export function SurgeryModal({ patientId, rescheduleId, packageId, onClose }: { 
       await addDiscountRow(person.id, +disc, s!.name, me, role);
       const pk = await insert<any>('packages', { id: newId('PS'), patient_id: person.id, service_id: s!.id, type: 'Surgery', spec: s!.spec, doctor_id: docId, session_count: 1, price: s!.price, invoice_id: invRow.id, status: 'Active', approval: 'Pending', hospital_id: hosp || null, anaesthesia_id: an || null, lab_id: lab || null, assistant_ids: asst });
       if (ck) await uploadChecklist(pk.id, person.id, ck, me?.name);
+      { // the payment plan: deposit now, then the rest (or half, then the rest on the surgery day)
+        const net = Math.max(0, +s!.price - (+disc || 0)); const D = Math.min(net, Math.max(0, +dep || 0)); const opDay = !later && date ? date : addDays(today(), 30);
+        const parts: [string, number][] = plan === 'full' ? [[today(), net]] : plan === 'deposit_rest' ? [[today(), D], [addDays(opDay, -1), net - D]] : [[today(), D], [halfOn || addDays(opDay, -7), Math.max(0, Math.round(net / 2) - D)], [opDay, net - Math.max(D, Math.round(net / 2))]];
+        await update('packages', pk.id, { pay_plan: plan, deposit: plan === 'full' ? net : D }).catch(() => {});
+        await insertMany('installments', parts.filter(([, a]) => a > 0).map(([due, amount], i) => ({ invoice_id: invRow.id, k: i + 1, due, amount, paid_part: 0 }))).catch(() => {});
+      }
       if (!later) {
         const A = await insert<Appointment>('appointments', { id: newId('A'), date, time, doctor_id: docId, spec: s!.spec || null, patient_id: person.id, name: person.name, phone: person.phone, status: 'Booked', type: 'Surgery', room_id: null, package_id: pk.id, hospital_id: hosp || null, service_id: s!.id });
         await insert('appointment_events', { appointment_id: A.id, text: `Surgery booked${hn ? ' at ' + hn : ''}`, by_name: me?.name });
@@ -321,6 +328,15 @@ export function SurgeryModal({ patientId, rescheduleId, packageId, onClose }: { 
       <p className="small muted" style={{ margin: '8px 2px 0' }}>Required before the surgery can be checked in or finished. You can upload it now or later from the surgery card.</p></Step>}
     {!fixed && <Step n={8} t="Discount"><div className="grid2"><Field label="Discount (EGP)" hint={role === 'admin' || role === 'subadmin' ? 'optional' : 'optional · counts after admin approval'}><input type="number" min={0} value={disc} onChange={e => setDisc(e.target.value)} placeholder="0" /></Field></div>
       <p className="small muted" style={{ margin: '8px 2px 0' }}>The price comes from the price list and goes on the patient's account.</p></Step>}
+    {!fixed && <Step n={9} t="Payment plan" done={plan === 'full' ? 'Paid in one go' : `Deposit ${(+dep || 0).toLocaleString('en-US')} EGP`}>
+      <div className="payplan">{([['deposit_rest', 'Deposit, then the rest', 'Deposit now, the rest before the surgery'], ['deposit_half_rest', 'Deposit, half, then the rest', 'Deposit now, up to half before the surgery, the rest on the surgery day'], ['full', 'All at once', 'The full price now']] as const).map(([k, l, h]) => <button key={k} type="button" className={plan === k ? 'on' : ''} onClick={() => setPlan(k)}><b>{l}</b><span>{h}</span></button>)}</div>
+      {plan !== 'full' && <div className="grid2" style={{ marginTop: 10 }}><Field label="Deposit (EGP)"><input type="number" min={0} value={dep} onChange={e => setDep(e.target.value)} /></Field>{plan === 'deposit_half_rest' && <Field label="Half to be paid by" hint="optional · default a week before the surgery"><input type="date" value={halfOn} onChange={e => setHalfOn(e.target.value)} /></Field>}</div>}
+      {s && (() => { const net = Math.max(0, +s.price - (+disc || 0)); const D = Math.min(net, +dep || 0); const half = Math.round(net / 2); return <table className="pp-tbl"><tbody>
+        {plan === 'full' ? <tr><td>Now</td><td className="num"><b>{net.toLocaleString('en-US')} EGP</b></td></tr> : <><tr><td>Deposit · now</td><td className="num"><b>{D.toLocaleString('en-US')} EGP</b></td></tr>
+          {plan === 'deposit_half_rest' && <tr><td>Up to half · before the surgery</td><td className="num">{Math.max(0, half - D).toLocaleString('en-US')} EGP</td></tr>}
+          <tr><td>{plan === 'deposit_half_rest' ? 'The rest · on the surgery day' : 'The rest · before the surgery'}</td><td className="num">{(net - (plan === 'deposit_half_rest' ? Math.max(D, half) : D)).toLocaleString('en-US')} EGP</td></tr></>}
+        <tr className="ci-tot"><td>Total</td><td className="num"><b>{net.toLocaleString('en-US')} EGP</b></td></tr></tbody></table>; })()}
+    </Step>}
   </Modal>;
 }
 

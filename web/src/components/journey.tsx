@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import { useApp } from '../lib/app';
 import { insert, newId, update, useInvalidate, useRows } from '../lib/db';
-import { chargeVisit } from '../lib/ledger';
+import { chargeFees, feesFor } from '../lib/ledger';
+import { money } from '../lib/format';
 import { defaultRoute, dur, minsBetween, sendTo, ST_INFO, type Station, type Step } from '../lib/journey';
 import type { Appointment } from '../lib/types';
 import { Icon, Modal } from './ui';
@@ -15,6 +16,10 @@ export function CheckInModal({ a, onClose }: { a: Appointment; onClose: () => vo
   const [outside, setOutside] = useState(false); const [busy, setBusy] = useState(false);
   const first = route.find(s => !(s === 'lab' && outside)) || null;
   const [to, setTo] = useState<Station | '' | null>(null); const dest = to === null ? first : to || null;
+  const fees = feesFor(a, ref); const [fk, setFk] = useState<string[]>(fees.map(f => f.key));
+  const methods = ref.methods.filter(m => m.enabled).map(m => m.name); const [method, setMethod] = useState(methods[0] || 'Cash'); const [paid, setPaid] = useState(true);
+  const total = fees.filter(f => fk.includes(f.key)).reduce((s, f) => s + f.price, 0);
+  const { money: moneyOk } = useApp();
   const go = async () => {
     if (await checklistMissing(a)) return toast('Upload the pre-surgery checklist first', 'err');
     setBusy(true);
@@ -24,14 +29,21 @@ export function CheckInModal({ a, onClose }: { a: Appointment; onClose: () => vo
       if (outside) await insert('visit_steps', { id: newId('VS'), appointment_id: a.id, patient_id: a.patient_id, date: a.date, station: 'lab', seq: 1, status: 'Skipped', note: 'Labs done outside: the patient brought the results', by_name: me?.name, started_at: now, done_at: now });
       await insert('appointment_events', { appointment_id: a.id, text: 'Checked in' + (dest ? ' · sent to ' + ST_INFO[dest].label : ' · in the waiting area') + (outside ? ' · labs done outside' : '') + (late ? ' · came late' : ''), by_name: me?.name });
       if (dest) await sendTo(a, dest, me?.name);
-      if (await chargeVisit(a, ref)) inv('invoices', 'patient_accounts');
+      const ch = await chargeFees(a, ref, fk as any); const amt = ch.reduce((s, f) => s + f.price, 0);
+      if (paid && amt > 0 && moneyOk) { await insert('payments', { id: newId('PM'), patient_id: a.patient_id, invoice_id: null, date: new Date().toISOString().slice(0, 10), amount: amt, method, ref: 'RC-' + Math.floor(10000 + Math.random() * 89999), by_name: me?.name }); await insert('appointment_events', { appointment_id: a.id, text: `Paid on arrival · ${money(amt)} · ${method} (${ch.map(f => f.name).join(' + ')})`, by_name: me?.name }); }
+      inv('invoices', 'patient_accounts', 'payments', 'invoice_balances');
       log('Checked in', a.name); inv('appointments', 'appointment_events', 'visit_steps');
       toast(`${a.name} checked in${dest ? ' · sent to ' + ST_INFO[dest].label : ''}${late ? ' · came late' : ''}`); onClose();
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
-  return <Modal title={'Check in · ' + a.name} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={go}><Icon n="check" />{dest ? `Check in & send to ${ST_INFO[dest].label}` : 'Check in'}</button></>}>
+  return <Modal title={'Check in · ' + a.name} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={busy} onClick={go}><Icon n="check" />{dest ? `Check in & send to ${ST_INFO[dest].label}` : 'Check in'}{moneyOk && paid && total > 0 ? ` · ${money(total)} paid` : ''}</button></>}>
     {k && <div className={'ci-kind tone-' + VISITS[k].tone}><b>{VISITS[k].label}</b><span>Usual order: {route.map(s => ST_INFO[s].label).join(' → ') || 'no stations'}</span></div>}
     {route.includes('lab') && <label className="check" style={{ margin: '4px 0 12px' }}><input type="checkbox" checked={outside} onChange={e => { setOutside(e.target.checked); setTo(null); }} /> The patient did the labs outside and brought the results</label>}
+    {moneyOk && fees.length > 0 && <div className="ci-pay"><h4 className="ci-h">Pay on arrival</h4>
+      <table className="ci-fees"><tbody>{fees.map(f => <tr key={f.key}><td><label className="check"><input type="checkbox" checked={fk.includes(f.key)} onChange={e => setFk(e.target.checked ? [...fk, f.key] : fk.filter(x => x !== f.key))} /> {f.name}</label></td><td className="num">{money(f.price)}</td></tr>)}
+        <tr className="ci-tot"><td><b>Total</b></td><td className="num"><b>{money(total)}</b></td></tr></tbody></table>
+      {total > 0 && <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><label className="check"><input type="checkbox" checked={paid} onChange={e => setPaid(e.target.checked)} /> Paid now</label>{paid && <select value={method} onChange={e => setMethod(e.target.value)} aria-label="Method">{methods.map(m => <option key={m}>{m}</option>)}</select>}{!paid && <span className="small muted">It stays on the patient's account to collect later</span>}</div>}
+    </div>}
     <h4 className="ci-h">Send the patient to</h4>
     <div className="ci-to">{(['lab', 'inbody', 'assistant', 'nutrition', 'doctor'] as Station[]).filter(s => !(s === 'lab' && outside)).map(s => <button key={s} type="button" className={dest === s ? 'on' : ''} onClick={() => setTo(s)}>{s === first && <em>Next</em>}<b>{ST_INFO[s].label}</b><span>{ST_INFO[s].who}</span></button>)}
       <button type="button" className={dest === null ? 'on' : ''} onClick={() => setTo('')}><b>Waiting area</b><span>Send later</span></button></div>

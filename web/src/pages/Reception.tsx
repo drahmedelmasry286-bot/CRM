@@ -7,19 +7,21 @@ import { qKind } from '../lib/clinic';
 import { Avatar, Icon, Modal, Search } from '../components/ui';
 import { AddServiceModal, ApptModal, BookModal, NewPatientModal, PayModal } from '../components/modals';
 import { DayPick } from '../components/DayPick';
-import { CheckInModal, JourneyModal, RouteChips } from '../components/journey';
+import { CheckInModal, JourneyModal } from '../components/journey';
 import { chargeVisit } from '../lib/ledger';
 import { dur, minsBetween, nextStation, sendTo, stepsOf, stepTo, ST_INFO, whereIs, type Station, type Step } from '../lib/journey';
 import type { Appointment } from '../lib/types';
 import { NotesForMe } from '../components/drview';
-import { byTurn, isLate, kindOf, SHOW_SESSIONS, VISITS } from '../lib/visits';
+import { byTurn, deskOfAppt, DESK_KEYS, DESKS, isLate, kindOf, myDesk, SHOW_SESSIONS, VISITS, type Desk } from '../lib/visits';
+import { ClinicMap, RouteMap } from '../components/flowmap';
+import { DecisionModal } from '../components/summary';
 
 // one colour per status (row stripe + pill)
 const ST: Record<string, [string, string]> = {
   arrive: ['To arrive', 's-arrive'], recep: ['At reception · send next', 's-recep'], late: ['Late', 's-late'], station: ['At a station', 's-station'], wait: ['Waiting for doctor', 's-wait'],
   in: ['With doctor', 's-in'], settle: ['To settle', 's-settle'], done: ['Finished', 's-done'], missed: ['No-show', 's-missed'],
 };
-const TYPES: [string, string][] = [['new', 'New consultations'], ['preop', 'Pre-op'], ['postop', 'Post-op'], ['postop_labs', 'Follow-up + labs'], ['nutrition', 'Nutrition'], ['surgery', 'Surgeries'], ...(SHOW_SESSIONS ? [['session', 'Sessions'] as [string, string]] : [])];
+const TYPES: [string, string][] = [['new', 'New consultations'], ['preop', 'Pre-op'], ['postop', 'Post-op'], ['postop_labs', 'Follow-up + labs'], ['nutrition', 'Nutrition'], ['cap_new', 'Capsule consultation'], ['cap_take', 'Take the capsule'], ['cap_fu', 'Capsule follow-up'], ['surgery', 'Surgeries'], ...(SHOW_SESSIONS ? [['session', 'Sessions'] as [string, string]] : [])];
 const typeKey = (a: Appointment) => a.type === 'Surgery' ? 'surgery' : qKind(a) === 'session' ? 'session' : kindOf(a) || 'other';
 
 export default function Reception() {
@@ -43,7 +45,10 @@ export default function Reception() {
   const [tab, setTab] = useState('all'); const [dc, setDc] = useState(''); const [ty, setTy] = useState(''); const [br, setBr] = useState(''); const [at, setAt] = useState(''); const [flag, setFlag] = useState('');
   const [q, setQ] = useState(''); const [m, setM] = useState<any>(null); const [more, setMore] = useState(false);
   const evT = (id: string, re: RegExp) => (events as any[]).filter(x => x.appointment_id === id && re.test(x.text)).map(x => x.t).sort()[0] as string | undefined;
-  const live = appts.filter(a => !['Cancelled', 'Rescheduled'].includes(a.status));
+  const fixedDesk = myDesk(me); const [deskSel, setDeskSel] = useState<Desk | ''>(''); const desk = fixedDesk || deskSel;
+  const [showMap, setShowMap] = useState(true);
+  const live = appts.filter(a => !['Cancelled', 'Rescheduled'].includes(a.status) && (!desk || deskOfAppt(a) === desk));
+  const deskTypes = TYPES.filter(([k]) => !desk || (k === 'surgery' ? DESKS[desk].surgery : (DESKS[desk].kinds as string[]).includes(k)));
   const S = (a: Appointment) => stepsOf(steps, a.id);
   const stg = (a: Appointment) => {
     if (['Booked', 'Confirmed'].includes(a.status)) return isToday && toMin(a.time) < nowMin() ? 'late' : day < today() ? 'missed' : 'arrive';
@@ -71,13 +76,17 @@ export default function Reception() {
     <NotesForMe />
     <div className="pagebar"><DayPick value={day} onChange={setDay} /><div style={{ flex: 1, minWidth: 220 }}><Search value={q} onChange={setQ} placeholder="Find a patient by name or mobile" /></div><div className="row" style={{ gap: 8 }}>{tom.length > 0 && <button className="btn" onClick={sendReminders} title="WhatsApp reminder to everyone booked tomorrow who hasn't confirmed"><Icon n="whatsapp" />Remind tomorrow ({tom.length})</button>}<button className="btn pri" onClick={() => nav('/book')}><Icon n="calendar" />Book a visit</button></div></div>
 
+    {fixedDesk ? <div className={'desk-b tone-' + DESKS[fixedDesk].tone}><Icon n="users" s={16} /><b>Your team: {DESKS[fixedDesk].label}</b><span>You see only the {DESKS[fixedDesk].label.toLowerCase()} patients</span></div>
+      : <div className="desk-sel">{([['', 'All teams'], ...DESK_KEYS.map(k => [k, DESKS[k].label])] as [Desk | '', string][]).map(([k, l]) => <button key={k} className={(desk === k ? 'on ' : '') + (k ? 'tone-' + DESKS[k as Desk].tone : '')} onClick={() => setDeskSel(k)}>{l}<em>{appts.filter(a => !['Cancelled', 'Rescheduled'].includes(a.status) && (!k || deskOfAppt(a) === k)).length}</em></button>)}</div>}
+    {isToday && showMap && <ClinicMap list={live} stage={a => stg(a) as any} stepsOf={S} next={a => nextStation(a, S(a))} onOpen={a => setM({ k: 'jy', a })} />}
+    {isToday && <div className="fmap-tg"><button className="lnk small" onClick={() => setShowMap(!showMap)}>{showMap ? 'Hide the map' : 'Show the map of the clinic'}</button></div>}
     <div>
       <div>
         <div className="rcfil card">
           <div className="rcst">{([['all', 'All', base.length], ['arrive', 'To arrive', cnt('arrive')], ['late', 'Late', cnt('late')], ['active', 'In the clinic', cnt('active')], ...(moneyOk ? [['settle', 'To pay', cnt('settle')]] : []), ['done', 'Finished', cnt('done')], ['missed', 'Did not come', cnt('missed')]] as [string, string, number][]).map(([k, l, n]) =>
             <button key={k} className={(tab === k ? 'on ' : '') + (ST[k]?.[1] || '')} onClick={() => setTab(k)}>{ST[k] && <i />}{l}<em>{n}</em></button>)}</div>
           <div className="rcsel">
-            <select value={ty} onChange={e => setTy(e.target.value)} aria-label="Visit"><option value="">All visits</option>{TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+            <select value={ty} onChange={e => setTy(e.target.value)} aria-label="Visit"><option value="">All visits</option>{deskTypes.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
             {!more && <button className="btn sm ghost" onClick={() => setMore(true)}>More filters</button>}
             {more && <><select value={dc} onChange={e => setDc(e.target.value)} aria-label="Doctor"><option value="">All doctors</option>{ref.doctors.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
             {ref.branches.length > 1 && <select value={br} onChange={e => setBr(e.target.value)} aria-label="Branch"><option value="">All branches</option>{ref.branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
@@ -99,11 +108,14 @@ export default function Reception() {
             <td><div className="rct-p"><Avatar name={a.name} size={28} /><div><a className="rc2-n" href={a.patient_id ? `/patients/${a.patient_id}` : '#'} onClick={e => { e.preventDefault(); a.patient_id ? nav(`/patients/${a.patient_id}`) : setM({ k: 'appt', id: a.id }); }}>{a.name}</a><span className="small muted">{a.phone}</span>{tags.length > 0 && <div className="rc2-tags">{tags.map(([c, t]) => <span key={t} className={'rc2-tag ' + c}>{t}</span>)}</div>}</div></div></td>
             <td className="rct-v">{kindOf(a) ? <span className={'vk tone-' + VISITS[kindOf(a)!].tone}>{VISITS[kindOf(a)!].short}</span> : <b>{a.type}</b>}<span>{a.type === 'Surgery' ? doc(a.doctor_id).name : ref.branches.find(b => b.id === a.branch_id)?.name || doc(a.doctor_id).name}</span></td>
             <td><span className={'stpill ' + sl[1]}>{s === 'station' && w.text ? w.text : s === 'recep' && nextStation(a, st) ? `Back at reception · next ${ST_INFO[nextStation(a, st)!].label}` : s === 'recep' ? 'At reception' : sl[0]}</span></td>
-            <td>{st.length > 0 && <button type="button" className="jy-open" title="See each station's times and notes" onClick={() => setM({ k: 'jy', a })}><RouteChips steps={st} /><span>Times & notes ›</span></button>}{inClinic && <div className="rct-tin">{inClinic}</div>}{!st.length && !inClinic && <span className="muted small">—</span>}</td>
+            <td>{st.length > 0 && <button type="button" className="jy-open" title="See each station's times and notes" onClick={() => setM({ k: 'jy', a })}><RouteMap a={a} steps={st} /><span>Times & notes ›</span></button>}{inClinic && <div className="rct-tin">{inClinic}</div>}{!st.length && !inClinic && <span className="muted small">—</span>}</td>
             <td><div className="rct-a">
               {['arrive', 'late'].includes(s) && isToday && <button className="btn sm pri" onClick={() => setM({ k: 'checkin', a })}><Icon n="check" s={13} />Check in</button>}
               {['recep', 'station', 'wait'].includes(s) && (() => { const nx = nextStation(a, st); const open = w.step?.station; return <select className={'rc2-send' + (s === 'recep' ? ' go' : '')} value="" aria-label="Send to" onChange={e => e.target.value && send(a, e.target.value as Station)}><option value="">{s === 'recep' && nx ? `Send to ${ST_INFO[nx].label}…` : 'Send to…'}</option>{(['lab', 'inbody', 'assistant', 'nutrition', 'doctor'] as Station[]).filter(x => x !== open).map(x => <option key={x} value={x}>{ST_INFO[x].label}{x === nx ? '  (next)' : ''}</option>)}</select>; })()}
               {['recep', 'station', 'wait', 'settle'].includes(s) && moneyOk && owes(a.patient_id) > 0 && <button className={'btn sm ' + (s === 'settle' ? 'pri' : '')} onClick={() => setM({ k: 'pay', pid: a.patient_id })} title={`Collect ${nf(owes(a.patient_id))} EGP`}><Icon n="money" s={13} />Collect {nf(owes(a.patient_id))}</button>}
+              {['done', 'settle'].includes(s) && a.patient_id && (desk === 'followup' || deskOfAppt(a) === 'followup') && <button className="btn sm" onClick={() => nav(`/book?patient=${a.patient_id}&kind=${kindOf(a) === 'nutrition' ? 'nutrition' : 'postop'}`)}><Icon n="calendar" s={13} />Book next follow-up</button>}
+              {['done', 'settle'].includes(s) && a.patient_id && deskOfAppt(a) === 'capsule' && kindOf(a) === 'cap_new' && <button className="btn sm" onClick={() => nav(`/book?patient=${a.patient_id}&kind=cap_take`)}><Icon n="calendar" s={13} />Book the capsule day</button>}
+              {['done', 'settle'].includes(s) && a.patient_id && kindOf(a) === 'new' && <button className="btn sm" onClick={() => setM({ k: 'dec', pid: a.patient_id })}><Icon n="flag" s={13} />Decision</button>}
               <button className="iconbtn sm" aria-label="More" onClick={() => setM({ k: 'appt', id: a.id })}><Icon n="more" s={15} /></button>
             </div></td></tr>; })}
           {!L.length && <tr><td colSpan={6}><div className="empty">{filtered ? 'No patient matches these filters' : 'No bookings on this day'}</div></td></tr>}
@@ -122,6 +134,7 @@ export default function Reception() {
     {m?.k === 'bsurg' && <AddServiceModal type="Surgery" onClose={() => setM(null)} />}
     {m?.k === 'walk' && <BookModal o={{ date: today(), type: 'Consultation' }} onClose={() => setM(null)} />}
     {m?.k === 'new' && <NewPatientModal onClose={() => setM(null)} onCreated={p => { setM(null); nav(`/patients/${p.id}`); }} />}
+    {m?.k === 'dec' && <DecisionModal pid={m.pid} onClose={() => setM(null)} />}
     {m?.k === 'pay' && <PayModal patientId={m.pid} onClose={() => setM(null)} />}
   </div>;
 }

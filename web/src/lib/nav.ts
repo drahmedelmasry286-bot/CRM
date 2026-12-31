@@ -14,6 +14,7 @@ export const NAV: (NavItem | { sec: string })[] = [
   { id: 'stations', hide: true, label: 'Stations', path: '/stations', icon: 'activity', roles: ['admin','subadmin','drassist','nutrition','nurse','nurseassist','lab'] },
   { sec: 'Patients' },
   { id: 'patients', label: 'Patient files', path: '/patients', icon: 'patients', roles: ['admin','subadmin','reception','doctor','drassist','nutrition','nurse','nurseassist','lab'] },
+  { id: 'progress', label: 'Patient progress', path: '/progress', icon: 'activity', roles: ['admin','subadmin','reception','doctor','drassist','supervisor'] },
   { id: 'due', label: 'Follow-ups due', path: '/due', icon: 'followups', roles: ['admin','subadmin','reception','agent','supervisor','doctor'] },
   { id: 'surgeries', label: 'Surgeries', path: '/surgeries', icon: 'surgeries', roles: ['admin','subadmin','reception','doctor','accountant'] },
   { id: 'diets', label: 'Diet plans', path: '/diets', icon: 'pill', roles: ['admin','subadmin','doctor','drassist','nutrition','nurse','nurseassist','reception'] },

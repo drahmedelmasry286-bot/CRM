@@ -4,7 +4,7 @@ import { addDays, daysBetween, today } from './format';
 import type { Appointment, Patient } from './types';
 import type { Station } from './journey';
 
-export type VisitKind = 'new' | 'preop' | 'postop' | 'postop_labs' | 'nutrition' | 'coach';
+export type VisitKind = 'new' | 'preop' | 'postop' | 'postop_labs' | 'nutrition' | 'coach' | 'cap_new' | 'cap_take' | 'cap_fu';
 export type DayKind = 'clinic' | 'nutrition' | 'coach' | 'surgery';
 export interface ClinicDay { id: string; kind: DayKind; branch_id: string | null; weekday: number; t_from: string; t_to: string; per_hour: number; active: boolean }
 
@@ -17,14 +17,44 @@ export const VISITS: Record<VisitKind, { label: string; short: string; type: str
   postop: { label: 'Post-op follow-up', short: 'Post-op follow-up', type: 'Follow-up', day: 'clinic', route: ['inbody', 'assistant', 'nutrition'], tone: 'teal', icon: 'activity', hint: 'After surgery: InBody, assistant, nutrition (Dr. Ahmed only if needed)' },
   postop_labs: { label: 'Post-op follow-up + labs', short: 'Follow-up + labs', type: 'Follow-up', day: 'clinic', route: ['lab', 'inbody', 'assistant', 'nutrition'], tone: 'amber', icon: 'drop', hint: '6-month and 1-year check: labs first, then InBody, assistant, nutrition' },
   nutrition: { label: 'Follow-up · nutrition only', short: 'Nutrition follow-up', type: 'Follow-up', day: 'nutrition', route: ['inbody', 'nutrition'], tone: 'green', icon: 'pill', hint: 'After the follow-up year: InBody and nutrition' },
+  cap_new: { label: 'Capsule · first visit (labs & medicines)', short: 'Capsule consultation', type: 'Consultation', day: 'clinic', route: ['lab', 'inbody', 'doctor'], tone: 'pink', icon: 'pill', hint: 'Capsule request: labs, InBody, Dr. Ahmed writes the medicines, then book the day to take the capsule' },
+  cap_take: { label: 'Capsule · taking the capsule', short: 'Take the capsule', type: 'Capsule', day: 'clinic', route: ['inbody', 'doctor'], tone: 'pink', icon: 'check', hint: 'The patient comes to take the capsule with Dr. Ahmed' },
+  cap_fu: { label: 'Capsule follow-up', short: 'Capsule follow-up', type: 'Follow-up', day: 'clinic', route: ['inbody', 'nutrition'], tone: 'pink', icon: 'activity', hint: 'After the capsule: InBody and nutrition' },
   coach: { label: 'Coach session', short: 'Coach', type: 'Coach', day: 'coach', route: [], tone: 'gray', icon: 'users', hint: 'With Captain Ahmed Atef' },
 };
-export const VISIT_KEYS: VisitKind[] = ['new', 'preop', 'postop', 'postop_labs', 'nutrition'];
+export const VISIT_KEYS: VisitKind[] = ['new', 'preop', 'postop', 'postop_labs', 'nutrition', 'cap_new', 'cap_take', 'cap_fu'];
+export const CAPSULE_KINDS: VisitKind[] = ['cap_new', 'cap_take', 'cap_fu'];
+
+// ---------- reception teams (desks) ----------
+export type Desk = 'consult' | 'followup' | 'capsule';
+export const DESKS: Record<Desk, { label: string; ar: string; kinds: VisitKind[]; surgery: boolean; tone: string }> = {
+  consult: { label: 'Consultations', ar: 'الكشف', kinds: ['new', 'preop'], surgery: true, tone: 'violet' },
+  followup: { label: 'Follow-ups', ar: 'المتابعة', kinds: ['postop', 'postop_labs', 'nutrition'], surgery: false, tone: 'teal' },
+  capsule: { label: 'Capsule', ar: 'الكبسولة', kinds: ['cap_new', 'cap_take', 'cap_fu'], surgery: false, tone: 'pink' },
+};
+export const DESK_KEYS: Desk[] = ['consult', 'followup', 'capsule'];
+/** The team a booking belongs to. */
+export function deskOfAppt(a: Appointment): Desk {
+  const k = kindOf(a);
+  if (k && CAPSULE_KINDS.includes(k)) return 'capsule';
+  if (a.type === 'Surgery') return 'consult';
+  if (k && DESKS.followup.kinds.includes(k)) return 'followup';
+  return 'consult';
+}
+/** The team a patient belongs to now: capsule patients to the capsule team, operated patients to follow-ups, the rest to consultations. */
+export function deskOfPatient(p: Patient & { track?: string | null }, appts: Appointment[]): Desk {
+  if (p.track === 'capsule') return 'capsule';
+  if (appts.some(a => a.patient_id === p.id && a.type === 'Surgery' && a.status === 'Done')) return 'followup';
+  return 'consult';
+}
+/** The desk of the signed-in reception login (null = sees everything). */
+export const myDesk = (me: any): Desk | null => me && me.role === 'reception' && me.desk && me.desk in DESKS ? me.desk as Desk : null;
 export const DAY_KIND_LABEL: Record<DayKind, string> = { clinic: 'Dr. Ahmed clinic (assistants & nutrition)', nutrition: 'Nutrition only', coach: 'Coach', surgery: 'Surgeries' };
 
 /** The visit kind of a booking, also for older bookings made before visit kinds existed. */
 export function kindOf(a: Appointment & { visit_kind?: string | null }): VisitKind | null {
   if (a.visit_kind && a.visit_kind in VISITS) return a.visit_kind as VisitKind;
+  if (a.type === 'Capsule') return 'cap_take';
   if (a.type === 'Consultation') return 'new';
   if (a.type === 'Nutrition') return 'nutrition';
   if (a.type === 'Session' || a.type === 'InBody') return 'postop';

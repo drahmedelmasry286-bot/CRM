@@ -7,6 +7,7 @@ import { kindOfType } from './clinic';
 import { fdate, today } from './format';
 import type { Ref } from './app';
 import type { Appointment } from './types';
+import { kindOf, VISITS } from './visits';
 
 export type EntryKind = 'charge' | 'return' | 'payment' | 'discount' | 'refund';
 export interface Entry { id: string; date: string; at: string; kind: EntryKind; text: string; sub?: string; debit: number; credit: number; status?: string; counts: boolean; bal?: number; raw: any }
@@ -36,10 +37,29 @@ export const balLabel = (b: number): [string, string] => b > 0.5 ? ['Owes', 'p-b
 /** Consultation / follow-up is charged once, when the patient attends. Surgeries and sessions are charged when created. */
 export async function chargeVisit(a: Appointment, ref: Ref): Promise<boolean> {
   if (!a.patient_id || kindOfType(a.type) !== 'appt') return false;
-  const s = ref.services.find(x => x.id === a.service_id) || ref.services.find(x => x.active && x.type === 'Visit' && (/follow/i.test(x.name) ? 'Follow-up' : 'Consultation') === a.type);
-  if (!s || !(+s.price > 0)) return false;
-  try {
-    await insert('invoices', { id: newId('INV'), patient_id: a.patient_id, item: `${s.name} · ${fdate(a.date)}`, doctor_id: a.doctor_id, price: s.price, discount: 0, discount_status: 'None', date: today(), appointment_id: a.id });
-    return true;
-  } catch { return false; } // already charged (one charge per appointment) or no permission
+  return (await chargeFees(a, ref, ['visit'])).length > 0;
+}
+
+// ---------- fees taken when the patient arrives: the visit (consultation / follow-up / capsule) and the InBody scan ----------
+export interface Fee { key: 'visit' | 'inbody'; name: string; price: number; service_id: string }
+export function feesFor(a: Appointment, ref: Ref): Fee[] {
+  const k = kindOf(a); const out: Fee[] = [];
+  if (!a.patient_id || a.type === 'Surgery') return out;
+  const act = ref.services.filter(s => s.active);
+  const visit = ref.services.find(x => x.id === a.service_id) || (k === 'cap_take' ? act.find(s => /capsule/i.test(s.name)) : act.find(s => s.type === 'Visit' && (k === 'new' || k === 'cap_new' ? /^consult/i.test(s.name) : /follow/i.test(s.name))));
+  if (visit && +visit.price > 0) out.push({ key: 'visit', name: visit.name, price: +visit.price, service_id: visit.id });
+  const ib = act.find(s => /^inbody scan/i.test(s.name));
+  if (k && VISITS[k].route.includes('inbody') && ib && +ib.price > 0) out.push({ key: 'inbody', name: ib.name, price: +ib.price, service_id: ib.id });
+  return out;
+}
+/** Charge the chosen fees once (a fee already charged for this booking is skipped). Returns what was charged now. */
+export async function chargeFees(a: Appointment, ref: Ref, keys: Fee['key'][]): Promise<Fee[]> {
+  const done: Fee[] = [];
+  for (const f of feesFor(a, ref).filter(f => keys.includes(f.key))) {
+    try {
+      await insert('invoices', { id: newId('INV'), patient_id: a.patient_id, item: `${f.name} · ${fdate(a.date)}`, doctor_id: a.doctor_id, price: f.price, discount: 0, discount_status: 'None', date: today(), ...(f.key === 'visit' ? { appointment_id: a.id } : { fee_of: 'inbody:' + a.id }) });
+      done.push(f);
+    } catch { /* already charged */ }
+  }
+  return done;
 }

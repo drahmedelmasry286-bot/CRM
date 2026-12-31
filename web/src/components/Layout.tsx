@@ -38,7 +38,7 @@ export function Layout() {
         <div className="title"><nav className="bc" aria-label="Breadcrumb"><span>{T(sec)}</span></nav><h1>{T(cur?.label || '')}</h1></div>
         <div className="grow" />
         <TopActions />
-        <button className="iconbtn" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} title={lang === 'ar' ? 'English' : 'عربي'} aria-label="Switch language"><Icon n="globe" /></button>
+        <button className="btn langbtn" data-noar onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} title={lang === 'ar' ? 'English' : 'عربي'} aria-label="Switch language"><Icon n="globe" s={15} />{lang === 'ar' ? 'English' : 'عربي'}</button>
         <div style={{ position: 'relative' }}>
           <button className="uchip" onClick={() => setMenu(!menu)} aria-label="Account"><span className="av">{initials(me?.name || '')}</span><span className="hide-sm"><b>{me?.name}</b><small>{me ? ROLE_LABEL[me.role] : ''}</small></span></button>
           {menu && <div className="menu" style={{ right: 0, top: 44, position: 'absolute', minWidth: 200 }} onMouseLeave={() => setMenu(false)}>
